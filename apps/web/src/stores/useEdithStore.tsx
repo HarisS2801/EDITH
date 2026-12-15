@@ -291,6 +291,7 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         break;
       }
       case 'translation.completed': {
+        const unintelligible = event.isMeaningful === false;
         setSegments((prev) =>
           prev.map((s) =>
             s.id === event.segmentId
@@ -300,12 +301,18 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   literalTamilText: event.literalTamilText,
                   batticaloaTamilText: event.batticaloaTamilText,
                   latencyMs: event.latencyMs,
-                  status: 'synthesizing',
+                  status: unintelligible ? 'unintelligible' : 'synthesizing',
+                  isMeaningful: event.isMeaningful,
+                  rejectionReason: event.rejectionReason,
+                  dictionaryCorrections: event.dictionaryCorrections,
                   isMock: event.isMock,
                 }
               : s
           )
         );
+        if (unintelligible) {
+          playbackRef.current?.skipSequence(event.sequenceNumber);
+        }
         break;
       }
       case 'audio.ready': {
@@ -679,12 +686,20 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let audioBase64: string | undefined;
     let audioMimeType: string | undefined;
     let isMock = true;
+    let isMeaningful = true;
+    let rejectionReason: string | undefined;
+    let dictionaryCorrections: Array<{ original: string; corrected: string; sinhala: string }> = [];
 
     try {
       if (isStaticGhPages) {
         const localResult = interpretSinglishOrSinhala(trimmed);
+        isMeaningful = localResult.isMeaningful;
+        rejectionReason = localResult.rejectionReason;
+        dictionaryCorrections = localResult.dictionaryCorrections;
         resolvedSinhala =
-          localResult.detectedScript === 'singlish' && localResult.sinhalaText !== trimmed
+          localResult.isMeaningful &&
+          localResult.detectedScript === 'singlish' &&
+          localResult.sinhalaText !== trimmed
             ? `${localResult.sinhalaText} (${trimmed})`
             : localResult.sinhalaText;
         literalTamil = localResult.literalTamilText;
@@ -697,8 +712,11 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           speechSpeed: settingsRef.current.speechSpeed,
           synthesizeAudio: true,
         });
+        isMeaningful = result.isMeaningful !== false;
+        rejectionReason = result.rejectionReason;
+        dictionaryCorrections = result.dictionaryCorrections ?? [];
         resolvedSinhala =
-          result.sinhalaText !== trimmed
+          isMeaningful && result.sinhalaText !== trimmed
             ? `${result.sinhalaText} (${trimmed})`
             : result.sinhalaText;
         literalTamil = result.literalTamilText;
@@ -710,8 +728,13 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // Fallback cleanly to local Singlish/Sinhala engine if backend API is unreachable
       const localResult = interpretSinglishOrSinhala(trimmed);
+      isMeaningful = localResult.isMeaningful;
+      rejectionReason = localResult.rejectionReason;
+      dictionaryCorrections = localResult.dictionaryCorrections;
       resolvedSinhala =
-        localResult.detectedScript === 'singlish' && localResult.sinhalaText !== trimmed
+        localResult.isMeaningful &&
+        localResult.detectedScript === 'singlish' &&
+        localResult.sinhalaText !== trimmed
           ? `${localResult.sinhalaText} (${trimmed})`
           : localResult.sinhalaText;
       literalTamil = localResult.literalTamilText;
@@ -730,14 +753,21 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               audioBase64,
               audioMimeType,
               voiceId: activeVoiceId,
-              status: settingsRef.current.autoPlay ? 'ready' : 'completed',
+              isMeaningful,
+              rejectionReason,
+              dictionaryCorrections,
+              status: !isMeaningful
+                ? 'unintelligible'
+                : settingsRef.current.autoPlay
+                  ? 'ready'
+                  : 'completed',
               isMock,
             }
           : s
       )
     );
 
-    if (settingsRef.current.autoPlay && batticaloaTamil) {
+    if (isMeaningful && settingsRef.current.autoPlay && batticaloaTamil) {
       playbackRef.current?.enqueue({
         segmentId,
         sequenceNumber: seq,
@@ -749,6 +779,8 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         speechSpeed: settingsRef.current.speechSpeed,
         volume: settingsRef.current.volume,
       });
+    } else if (!isMeaningful) {
+      playbackRef.current?.skipSequence(seq);
     }
   }, [getVoiceGender]);
 

@@ -299,20 +299,25 @@ export function attachWebSocketServer(
               latencyMs: result.latencyMs,
               timestamp: new Date().toISOString(),
               isMock: result.isMock,
+              isMeaningful: result.isMeaningful,
+              rejectionReason: result.rejectionReason,
+              dictionaryCorrections: result.dictionaryCorrections,
             });
 
-            sendEvent(ws, {
-              type: 'audio.ready',
-              sessionId: evt.sessionId,
-              sequenceNumber: evt.sequenceNumber,
-              segmentId,
-              audioBase64: result.audioBase64,
-              audioMimeType: result.audioMimeType,
-              voiceId: result.voiceId,
-              latencyMs: result.latencyMs,
-              timestamp: new Date().toISOString(),
-              isMock: result.isMock,
-            });
+            if (result.isMeaningful) {
+              sendEvent(ws, {
+                type: 'audio.ready',
+                sessionId: evt.sessionId,
+                sequenceNumber: evt.sequenceNumber,
+                segmentId,
+                audioBase64: result.audioBase64,
+                audioMimeType: result.audioMimeType,
+                voiceId: result.voiceId,
+                latencyMs: result.latencyMs,
+                timestamp: new Date().toISOString(),
+                isMock: result.isMock,
+              });
+            }
           } catch (err) {
             const pErr =
               err instanceof ProviderError

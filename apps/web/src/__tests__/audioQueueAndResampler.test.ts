@@ -43,9 +43,14 @@ describe('Web Audio Capture & Ordered Playback Queue', () => {
     expect(playedOrder).toEqual([1, 2]);
   });
 
-  it('translates Singlish bus & price queries into Batticaloa Tamil', () => {
+  it('translates Singlish bus & price queries into Batticaloa Tamil and blocks nonsense', () => {
     const res = interpretSinglishOrSinhala('bus eka koheda');
+    expect(res.isMeaningful).toBe(true);
     expect(res.detectedScript).toBe('singlish');
     expect(res.batticaloaTamilText).toContain('பஸ்');
+
+    const invalid = interpretSinglishOrSinhala('zzzz xkq');
+    expect(invalid.isMeaningful).toBe(false);
+    expect(invalid.batticaloaTamilText).toBe('');
   });
 });

@@ -107,18 +107,38 @@ Batticaloa Town Tamil:`;
     }
   }
 
-  async convertSinglishToSinhala(singlishText: string): Promise<string> {
+  async validateAndNormalizeUtterance(
+    utterance: string
+  ): Promise<{ isMeaningful: boolean; reason?: string; correctedSinhala: string }> {
     const client = this.getClient();
     try {
       const response = await client.models.generateContent({
         model: env.GEMINI_MODEL,
-        contents: `Convert this Romanized Sinhala (Singlish) sentence into natural Sinhala script (සිංහල) preserving names, numbers, and English loanwords appropriately. Output ONLY the Sinhala sentence, nothing else.\n\nSinglish: ${singlishText}`,
+        contents: `You are a Sinhala & Singlish speech validator and dictionary corrector.
+Given an utterance (in Sinhala script or Romanized Singlish):
+1. Correct any misheard/misspelled Sinhala or Singlish words to the closest accurate Sri Lankan Sinhala dictionary words (preserving names, numbers, and common English loanwords used in Sri Lanka).
+2. Decide if the corrected sentence is actually possible, coherent, and meaningful in everyday Sinhala conversation. If it is random gibberish, meaningless noise, or impossible nonsense without clear meaning, set "isMeaningful": false.
+3. Respond strictly in JSON with keys: {"isMeaningful": boolean, "reason": string | null, "correctedSinhala": string}.
+
+Utterance: ${utterance}`,
         config: {
           temperature: 0.1,
-          maxOutputTokens: 160,
+          maxOutputTokens: 200,
+          responseMimeType: 'application/json',
         },
       });
-      return (response.text ?? singlishText).trim() || singlishText;
+
+      const raw = (response.text ?? '').trim();
+      const parsed = JSON.parse(raw) as {
+        isMeaningful?: boolean;
+        reason?: string | null;
+        correctedSinhala?: string;
+      };
+      return {
+        isMeaningful: parsed.isMeaningful !== false,
+        reason: parsed.reason ?? undefined,
+        correctedSinhala: (parsed.correctedSinhala || utterance).trim(),
+      };
     } catch (err) {
       throw classifyExternalError(err, 'TRANSLATION_ERROR');
     }

@@ -1,3 +1,4 @@
+export * from './sinhalaDictionary.js';
 export * from './singlish.js';
 
 export type ListeningState = 'idle' | 'listening' | 'paused' | 'error';
@@ -18,6 +19,7 @@ export type TranslationStatus =
   | 'playing'
   | 'completed'
   | 'low_confidence'
+  | 'unintelligible'
   | 'error';
 
 export type VoiceGender = 'FEMALE' | 'MALE' | 'NEUTRAL';
@@ -91,6 +93,9 @@ export interface TranslationSegment {
   isMock?: boolean;
   userCorrectedText?: string;
   errorMessage?: string;
+  isMeaningful?: boolean;
+  rejectionReason?: string;
+  dictionaryCorrections?: Array<{ original: string; corrected: string; sinhala: string }>;
 }
 
 export type ValidationStatus = 'pending_native_review' | 'native_validated';
@@ -237,6 +242,9 @@ export interface ServerTranslationCompletedEvent {
   latencyMs: LatencyMetrics;
   timestamp: string;
   isMock: boolean;
+  isMeaningful?: boolean;
+  rejectionReason?: string;
+  dictionaryCorrections?: Array<{ original: string; corrected: string; sinhala: string }>;
 }
 
 export interface ServerAudioReadyEvent {

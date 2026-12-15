@@ -1,9 +1,18 @@
+import {
+  lookupSinhalaDictionaryWord,
+  validateAndCorrectUtterance,
+  type DictionaryWordCorrection,
+} from './sinhalaDictionary.js';
+
 export interface SinglishInterpretationResult {
+  isMeaningful: boolean;
+  rejectionReason?: string;
   detectedScript: 'sinhala' | 'singlish';
   sinhalaText: string;
   literalTamilText: string;
   batticaloaTamilText: string;
   matchedConfidence: number;
+  dictionaryCorrections: DictionaryWordCorrection[];
 }
 
 interface PhraseEntry {
@@ -27,6 +36,12 @@ const PHRASEBOOK: PhraseEntry[] = [
     batticaloaTamil: 'எப்படி இருக்கிறீங்க, வீட்டில எல்லாரும் சுகமா இருக்கினமா?',
   },
   {
+    patterns: ['ayubowan', 'aayubowan'],
+    sinhala: 'ආයුබෝවන්!',
+    literalTamil: 'வணக்கம்!',
+    batticaloaTamil: 'வணக்கம்!',
+  },
+  {
     patterns: ['suba udesanak', 'suba udasanak', 'good morning'],
     sinhala: 'සුබ උදෑසනක්!',
     literalTamil: 'இனிய காலை வணக்கம்!',
@@ -39,7 +54,7 @@ const PHRASEBOOK: PhraseEntry[] = [
     batticaloaTamil: 'நல்ல இரவா இருக்கட்டும், போயிட்டு வாங்கோ!',
   },
   {
-    patterns: ['sthuthi', 'stuthi', 'bohoma sthuthi', 'bohoma sthuthiyi', 'thank you'],
+    patterns: ['sthuthi', 'stuthi', 'bohoma sthuthi', 'bohoma sthuthiyi', 'thank you', 'thanks'],
     sinhala: 'බොහොම ස්තූතියි.',
     literalTamil: 'மிக்க நன்றி.',
     batticaloaTamil: 'ரொம்ப நன்றி.',
@@ -164,7 +179,7 @@ const PHRASEBOOK: PhraseEntry[] = [
     batticaloaTamil: 'இப்ப நேரம் என்ன?',
   },
   {
-    patterns: ['hari', 'ow hari', 'eka hari'],
+    patterns: ['hari', 'ow hari', 'eka hari', 'ow', 'ok', 'okay'],
     sinhala: 'ඔව්, හරි.',
     literalTamil: 'ஆம், சரி.',
     batticaloaTamil: 'ஓம், சரி.',
@@ -175,65 +190,6 @@ const PHRASEBOOK: PhraseEntry[] = [
     literalTamil: 'இல்லை, வேண்டாம்.',
     batticaloaTamil: 'இல்ல, வேண்டாம்.',
   },
-];
-
-interface WordRule {
-  tokens: string[];
-  sinhala: string;
-  tamil: string;
-}
-
-const WORD_GLOSSARY: WordRule[] = [
-  { tokens: ['mama', 'man'], sinhala: 'මම', tamil: 'நான்' },
-  { tokens: ['oya', 'oyaa', 'oba'], sinhala: 'ඔයා', tamil: 'நீங்க' },
-  { tokens: ['oyage', 'oyaage', 'obe'], sinhala: 'ඔයාගේ', tamil: 'உங்கட' },
-  { tokens: ['mage', 'maage'], sinhala: 'මගේ', tamil: 'என்ட' },
-  { tokens: ['api'], sinhala: 'අපි', tamil: 'நாங்க' },
-  { tokens: ['methana', 'metana'], sinhala: 'මෙතන', tamil: 'இங்க' },
-  { tokens: ['ethana', 'etana'], sinhala: 'එතන', tamil: 'அங்க' },
-  { tokens: ['koheda', 'kohe', 'kohetada', 'kothaninda'], sinhala: 'කොහෙද', tamil: 'எங்க' },
-  { tokens: ['kiyada', 'keeyada', 'kiyatada', 'keeyatada'], sinhala: 'කීයද', tamil: 'எவ்வளவு / எத்தன மணிக்கு' },
-  { tokens: ['mokada', 'mokakda'], sinhala: 'මොකක්ද', tamil: 'என்ன' },
-  { tokens: ['kawada', 'kawadda'], sinhala: 'කවදාද', tamil: 'எப்ப' },
-  { tokens: ['dan', 'daen'], sinhala: 'දැන්', tamil: 'இப்ப' },
-  { tokens: ['ada', 'adha'], sinhala: 'අද', tamil: 'இண்டைக்கு' },
-  { tokens: ['heta'], sinhala: 'හෙට', tamil: 'நாளைக்கு' },
-  { tokens: ['kolamba', 'colombo'], sinhala: 'කොළඹ', tamil: 'கொழும்பு' },
-  { tokens: ['madakalapuwa', 'batticaloa'], sinhala: 'මඩකලපුව', tamil: 'மட்டக்களப்பு' },
-  { tokens: ['kandy', 'nuwara'], sinhala: 'මහනුවර', tamil: 'கண்டி' },
-  { tokens: ['bus'], sinhala: 'බස්', tamil: 'பஸ்' },
-  { tokens: ['train', 'kochiya'], sinhala: 'දුම්රිය', tamil: 'ரயில்' },
-  { tokens: ['ticket'], sinhala: 'ටිකට්', tamil: 'டிக்கெட்' },
-  { tokens: ['salli', 'mudhal', 'mudal'], sinhala: 'සල්ලි', tamil: 'காசு' },
-  { tokens: ['rupiyal', 'rs'], sinhala: 'රුපියල්', tamil: 'ரூபா' },
-  { tokens: ['wathura', 'vathura'], sinhala: 'වතුර', tamil: 'தண்ணி' },
-  { tokens: ['kema', 'kaema'], sinhala: 'කෑම', tamil: 'சாப்பாடு' },
-  { tokens: ['hospital', 'ispiritale', 'rohala'], sinhala: 'රෝහල', tamil: 'ஆஸ்பத்திரி' },
-  { tokens: ['doctor', 'vaidyawaraya'], sinhala: 'වෛද්‍යවරයා', tamil: 'டாக்டர்' },
-  { tokens: ['beheth', 'behet'], sinhala: 'බෙහෙත්', tamil: 'மருந்து' },
-  { tokens: ['gedara', 'gedhara'], sinhala: 'ගෙදර', tamil: 'வீடு' },
-  { tokens: ['kade', 'kadaya', 'shop'], sinhala: 'කඩේ', tamil: 'கடை' },
-  { tokens: ['enna', 'enne', 'enawa'], sinhala: 'එනවා', tamil: 'வாங்கோ / வருது' },
-  { tokens: ['yanna', 'yanne', 'yanawa'], sinhala: 'යනවා', tamil: 'போங்கோ / போறது' },
-  { tokens: ['denna', 'dhenna', 'denawa'], sinhala: 'දෙන්න', tamil: 'குடுங்கோ' },
-  { tokens: ['ganna', 'gannawa'], sinhala: 'ගන්න', tamil: 'எடுங்கோ' },
-  { tokens: ['inna', 'inne', 'innawa'], sinhala: 'ඉන්න', tamil: 'இருங்கோ' },
-  { tokens: ['balanna', 'balanawa'], sinhala: 'බලන්න', tamil: 'பாருங்கோ' },
-  { tokens: ['kiyanna', 'kiyanawa'], sinhala: 'කියන්න', tamil: 'சொல்லுங்கோ' },
-  { tokens: ['thiyenawa', 'tiyenawa', 'thiyenawada'], sinhala: 'තියෙනවා', tamil: 'இருக்கு' },
-  { tokens: ['puluwan', 'puluwanda'], sinhala: 'පුළුවන්', tamil: 'முடியும்' },
-  { tokens: ['bae', 'ba', 'be'], sinhala: 'බැහැ', tamil: 'முடியாது' },
-  { tokens: ['ona', 'one', 'oneda'], sinhala: 'ඕනේ', tamil: 'வேணும்' },
-  { tokens: ['epa', 'epaa'], sinhala: 'එපා', tamil: 'வேண்டாம்' },
-  { tokens: ['hari'], sinhala: 'හරි', tamil: 'சரி' },
-  { tokens: ['hondai', 'hondayi'], sinhala: 'හොඳයි', tamil: 'நல்லது' },
-  { tokens: ['naha', 'na', 'nae', 'ne'], sinhala: 'නැහැ', tamil: 'இல்ல' },
-  { tokens: ['ow'], sinhala: 'ඔව්', tamil: 'ஓம்' },
-  { tokens: ['tikak', 'poddak'], sinhala: 'ටිකක්', tamil: 'கொஞ்சம்' },
-  { tokens: ['eka'], sinhala: 'එක', tamil: '' },
-  { tokens: ['karunakarala', 'karunaakarala'], sinhala: 'කරුණාකරලා', tamil: 'தயவுசெஞ்சு' },
-  { tokens: ['samawenna'], sinhala: 'සමාවෙන්න', tamil: 'மன்னிச்சுக்கொள்ளுங்கோ' },
-  { tokens: ['sthuthi', 'stuthi'], sinhala: 'ස්තූතියි', tamil: 'நன்றி' },
 ];
 
 export function isSinglishInput(text: string): boolean {
@@ -268,58 +224,130 @@ function similarityScore(a: string, b: string): number {
 }
 
 /**
- * Detects Sinhala script or Romanized Singlish and maps to natural Batticaloa Tamil.
- * Used in Demo/Mock mode and as a fallback when cloud credentials are absent.
+ * Validates plausibility against the Sinhala dictionary, snaps noisy/misspelled
+ * words to accurate Sinhala dictionary words, and translates meaningful sentences
+ * into Batticaloa Tamil. Rejects gibberish without translating.
  */
 export function interpretSinglishOrSinhala(rawInput: string): SinglishInterpretationResult {
-  const trimmed = rawInput.trim();
-  const singlish = isSinglishInput(trimmed);
+  const validation = validateAndCorrectUtterance(rawInput);
 
-  // 1. Direct Sinhala-script phrasebook match
-  if (!singlish) {
+  if (!validation.isMeaningful) {
+    return {
+      isMeaningful: false,
+      rejectionReason: validation.rejectionReason,
+      detectedScript: validation.detectedScript,
+      sinhalaText: validation.originalText,
+      literalTamilText: '',
+      batticaloaTamilText: '',
+      matchedConfidence: 0,
+      dictionaryCorrections: [],
+    };
+  }
+
+  // 1. Direct Sinhala-script phrasebook match using dictionary-corrected Sinhala
+  if (validation.detectedScript === 'sinhala') {
+    const cleanSi = validation.correctedSinhalaText.replace(/[?.!,]/g, '');
     const exactSi = PHRASEBOOK.find(
-      (p) => p.sinhala.replace(/[?.!,]/g, '') === trimmed.replace(/[?.!,]/g, '')
+      (p) => p.sinhala.replace(/[?.!,]/g, '') === cleanSi
     );
     if (exactSi) {
       return {
+        isMeaningful: true,
         detectedScript: 'sinhala',
         sinhalaText: exactSi.sinhala,
         literalTamilText: exactSi.literalTamil,
         batticaloaTamilText: exactSi.batticaloaTamil,
         matchedConfidence: 0.96,
+        dictionaryCorrections: validation.corrections,
+      };
+    }
+
+    // Compose from dictionary tokens if all/most tokens exist in dictionary
+    const words = cleanSi.split(/\s+/).filter(Boolean);
+    const literalParts: string[] = [];
+    const battiParts: string[] = [];
+    let dictHits = 0;
+
+    for (const w of words) {
+      const m = lookupSinhalaDictionaryWord(w);
+      if (m) {
+        dictHits += 1;
+        if (m.entry.role !== 'particle') {
+          literalParts.push(m.entry.tamil);
+          battiParts.push(m.entry.batticaloaTamil);
+        }
+      } else {
+        literalParts.push(w);
+        battiParts.push(w);
+      }
+    }
+
+    if (dictHits > 0 && dictHits === words.length) {
+      const q = validation.correctedSinhalaText.endsWith('?') ? '?' : '';
+      return {
+        isMeaningful: true,
+        detectedScript: 'sinhala',
+        sinhalaText: validation.correctedSinhalaText,
+        literalTamilText: literalParts.join(' ') + q,
+        batticaloaTamilText: battiParts.join(' ') + q,
+        matchedConfidence: 0.85,
+        dictionaryCorrections: validation.corrections,
       };
     }
 
     return {
+      isMeaningful: true,
       detectedScript: 'sinhala',
-      sinhalaText: trimmed,
-      literalTamilText: `[Demo] ${trimmed}`,
-      batticaloaTamilText: `${trimmed} (நேரடி மொழிபெயர்ப்புக்கு சர்வர் API இணைக்கவும்)`,
-      matchedConfidence: 0.75,
+      sinhalaText: validation.correctedSinhalaText,
+      literalTamilText: `[Demo] ${validation.correctedSinhalaText}`,
+      batticaloaTamilText: `${validation.correctedSinhalaText} (நேரடி மொழிபெயர்ப்புக்கு சர்வர் API இணைக்கவும்)`,
+      matchedConfidence: 0.78,
+      dictionaryCorrections: validation.corrections,
     };
   }
 
-  // 2. Singlish exact or fuzzy phrase match
-  const rawLower = trimmed.toLowerCase().replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  const normInput = normalizeSinglish(trimmed);
+  // 2. Singlish exact or fuzzy phrase match (using dictionary-corrected Singlish!)
+  const correctedLower = validation.correctedSinglishText
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normInput = normalizeSinglish(correctedLower);
 
   let bestMatch: PhraseEntry | null = null;
   let bestScore = 0;
 
+  const inputWords = correctedLower.split(' ').filter(Boolean);
+  const criticalInputWords = inputWords.filter((w) => {
+    if (/^\d+$/.test(w)) return true;
+    const m = lookupSinhalaDictionaryWord(w);
+    return m ? ['noun', 'number', 'question'].includes(m.entry.role) : true;
+  });
+
   for (const entry of PHRASEBOOK) {
     for (const pat of entry.patterns) {
       const normPat = normalizeSinglish(pat);
-      if (pat === rawLower || normPat === normInput) {
+      if (pat === correctedLower || normPat === normInput) {
         return {
+          isMeaningful: true,
           detectedScript: 'singlish',
           sinhalaText: entry.sinhala,
           literalTamilText: entry.literalTamil,
           batticaloaTamilText: entry.batticaloaTamil,
           matchedConfidence: 0.95,
+          dictionaryCorrections: validation.corrections,
         };
       }
+
+      // Never match a phrasebook entry if it drops a noun, place, number, or question word from input
+      const patTokens = new Set(normPat.split(' ').filter(Boolean));
+      const preservesCritical = criticalInputWords.every((cw) =>
+        patTokens.has(normalizeSinglish(cw))
+      );
+      if (!preservesCritical) continue;
+
       const score = Math.max(
-        similarityScore(rawLower, pat),
+        similarityScore(correctedLower, pat),
         similarityScore(normInput, normPat)
       );
       if (score > bestScore) {
@@ -329,60 +357,53 @@ export function interpretSinglishOrSinhala(rawInput: string): SinglishInterpreta
     }
   }
 
-  if (bestMatch && bestScore >= 0.55) {
+  if (bestMatch && bestScore >= 0.78) {
     return {
+      isMeaningful: true,
       detectedScript: 'singlish',
       sinhalaText: bestMatch.sinhala,
       literalTamilText: bestMatch.literalTamil,
       batticaloaTamilText: bestMatch.batticaloaTamil,
       matchedConfidence: Number(bestScore.toFixed(2)),
+      dictionaryCorrections: validation.corrections,
     };
   }
 
-  // 3. Word-by-word Singlish token translation fallback
-  const words = rawLower.split(' ').filter(Boolean);
-  const sinhalaParts: string[] = [];
-  const tamilParts: string[] = [];
-  let matchedWords = 0;
+  // 3. Dictionary-mapped word composition for novel valid Singlish sentences
+  const words = correctedLower.split(' ').filter(Boolean);
+  const literalParts: string[] = [];
+  const battiParts: string[] = [];
 
   for (const w of words) {
     if (/^\d+$/.test(w)) {
-      sinhalaParts.push(w);
-      tamilParts.push(w);
-      matchedWords += 1;
+      literalParts.push(w);
+      battiParts.push(w);
       continue;
     }
-
-    const rule = WORD_GLOSSARY.find((r) => r.tokens.includes(w));
-    if (rule) {
-      sinhalaParts.push(rule.sinhala);
-      if (rule.tamil) tamilParts.push(rule.tamil);
-      matchedWords += 1;
+    const match = lookupSinhalaDictionaryWord(w);
+    if (match) {
+      if (match.entry.role !== 'particle') {
+        literalParts.push(match.entry.tamil);
+        battiParts.push(match.entry.batticaloaTamil);
+      }
     } else {
-      sinhalaParts.push(w);
-      tamilParts.push(w);
+      literalParts.push(w);
+      battiParts.push(w);
     }
   }
 
-  const isQuestion = trimmed.endsWith('?') || /\b(da|koheda|kiyada|keeyada|mokada|mokakda|puluwanda)\b/i.test(rawLower);
-  const sinhalaOut = sinhalaParts.join(' ') + (isQuestion && !sinhalaParts.join(' ').endsWith('?') ? '?' : '');
-  const tamilOut = tamilParts.join(' ') + (isQuestion && !tamilParts.join(' ').endsWith('?') ? '?' : '');
-
-  if (matchedWords > 0) {
-    return {
-      detectedScript: 'singlish',
-      sinhalaText: sinhalaOut,
-      literalTamilText: tamilOut,
-      batticaloaTamilText: tamilOut,
-      matchedConfidence: Number(Math.min(0.88, 0.45 + matchedWords / Math.max(1, words.length) * 0.45).toFixed(2)),
-    };
-  }
+  const isQuestion =
+    rawInput.trim().endsWith('?') ||
+    /\b(da|koheda|kiyada|keeyada|mokada|mokakda|puluwanda)\b/i.test(correctedLower);
+  const q = isQuestion ? '?' : '';
 
   return {
+    isMeaningful: true,
     detectedScript: 'singlish',
-    sinhalaText: trimmed,
-    literalTamilText: trimmed,
-    batticaloaTamilText: `${trimmed} — (சிங்களம் / சிங்கிலிஷ் வாக்கியத்தைத் தெளிவாக உள்ளிடவும்)`,
-    matchedConfidence: 0.4,
+    sinhalaText: validation.correctedSinhalaText,
+    literalTamilText: literalParts.join(' ') + q,
+    batticaloaTamilText: battiParts.join(' ') + q,
+    matchedConfidence: validation.dictionaryCoverage,
+    dictionaryCorrections: validation.corrections,
   };
 }

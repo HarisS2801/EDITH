@@ -1,6 +1,8 @@
 import {
   interpretSinglishOrSinhala,
   isSinglishInput,
+  validateAndCorrectUtterance,
+  type DictionaryWordCorrection,
   type EdithSettings,
   type LatencyMetrics,
 } from '@edith/shared';
@@ -25,6 +27,9 @@ export interface PipelineSegmentInput {
 
 export interface PipelineSegmentResult {
   skippedAsSilenceOrDuplicate: boolean;
+  isMeaningful: boolean;
+  rejectionReason?: string;
+  dictionaryCorrections: DictionaryWordCorrection[];
   sinhalaText: string;
   confidence: number;
   isLowConfidence: boolean;
@@ -67,6 +72,8 @@ export class InterpretationPipeline {
     if (!vadAnalysis.hasSpeechEnergy) {
       return {
         skippedAsSilenceOrDuplicate: true,
+        isMeaningful: true,
+        dictionaryCorrections: [],
         sinhalaText: '',
         confidence: 0,
         isLowConfidence: false,
@@ -91,6 +98,8 @@ export class InterpretationPipeline {
     if (!sttResult.transcript || this.sessions.isDuplicateTranscript(input.sessionId, sttResult.transcript)) {
       return {
         skippedAsSilenceOrDuplicate: true,
+        isMeaningful: true,
+        dictionaryCorrections: [],
         sinhalaText: '',
         confidence: sttResult.confidence,
         isLowConfidence: false,
@@ -104,22 +113,57 @@ export class InterpretationPipeline {
       };
     }
 
+    // 2b. Dictionary matching & sentence plausibility validation (skip translation if meaningless)
+    const dictCheck = validateAndCorrectUtterance(sttResult.transcript);
+    let activeSinhala = dictCheck.correctedSinhalaText || sttResult.transcript;
+    let isMeaningful = dictCheck.isMeaningful;
+    let rejectionReason = dictCheck.rejectionReason;
+
+    if (isMeaningful && this.dialect.isLiveConfigured()) {
+      const aiCheck = await this.dialect.validateAndNormalizeUtterance(activeSinhala);
+      isMeaningful = aiCheck.isMeaningful;
+      rejectionReason = aiCheck.reason;
+      if (aiCheck.correctedSinhala) {
+        activeSinhala = aiCheck.correctedSinhala;
+      }
+    }
+
     const isLowConfidence = sttResult.confidence > 0 && sttResult.confidence < 0.72;
     onTranscriptFinal?.({
-      sinhalaText: sttResult.transcript,
+      sinhalaText: activeSinhala,
       confidence: sttResult.confidence,
       isLowConfidence,
       isMock: sttResult.isMock,
     });
 
+    if (!isMeaningful) {
+      const totalMs = Math.round(performance.now() - totalStart);
+      return {
+        skippedAsSilenceOrDuplicate: false,
+        isMeaningful: false,
+        rejectionReason: rejectionReason ?? 'Sentence has no clear meaning; translation skipped.',
+        dictionaryCorrections: dictCheck.corrections,
+        sinhalaText: activeSinhala,
+        confidence: sttResult.confidence,
+        isLowConfidence: true,
+        literalTamilText: '',
+        batticaloaTamilText: '',
+        audioBase64: '',
+        audioMimeType: 'audio/mp3',
+        voiceId: input.settings.voiceId,
+        latencyMs: { sttMs, translationMs: 0, dialectMs: 0, ttsMs: 0, totalMs },
+        isMock: sttResult.isMock,
+      };
+    }
+
     // 3. Sinhala -> Tamil Translation
     const trStart = performance.now();
-    const trResult = await this.translation.translateSinhalaToTamil(sttResult.transcript);
+    const trResult = await this.translation.translateSinhalaToTamil(activeSinhala);
     const translationMs = Math.round(performance.now() - trStart);
 
     // 4. Batticaloa Town Dialect Adaptation (Gemini)
     const diaStart = performance.now();
-    const diaResult = await this.dialect.adapt(sttResult.transcript, trResult.translatedText);
+    const diaResult = await this.dialect.adapt(activeSinhala, trResult.translatedText);
     const dialectMs = Math.round(performance.now() - diaStart);
 
     // 5. Tamil TTS
@@ -149,7 +193,9 @@ export class InterpretationPipeline {
 
     return {
       skippedAsSilenceOrDuplicate: false,
-      sinhalaText: sttResult.transcript,
+      isMeaningful: true,
+      dictionaryCorrections: dictCheck.corrections,
+      sinhalaText: activeSinhala,
       confidence: sttResult.confidence,
       isLowConfidence,
       literalTamilText: trResult.translatedText,
@@ -163,32 +209,67 @@ export class InterpretationPipeline {
   }
 
   async processTextOnly(inputText: string, voiceId: string, speechSpeed: number, synthesizeAudio = true) {
-    let sinhalaText = inputText.trim();
+    const trimmed = inputText.trim();
+    const dictCheck = validateAndCorrectUtterance(trimmed);
+
+    if (!dictCheck.isMeaningful && !(this.dialect.isLiveConfigured() && isSinglishInput(trimmed))) {
+      return {
+        isMeaningful: false,
+        rejectionReason: dictCheck.rejectionReason ?? 'Sentence has no clear meaning; translation skipped.',
+        dictionaryCorrections: [],
+        sinhalaText: trimmed,
+        literalTamilText: '',
+        batticaloaTamilText: '',
+        voiceId,
+        isMock: !this.dialect.isLiveConfigured(),
+      };
+    }
+
+    let sinhalaText = dictCheck.correctedSinhalaText || trimmed;
     let literalTamilText = '';
     let batticaloaTamilText = '';
     let usedMock = false;
 
-    if (isSinglishInput(sinhalaText)) {
-      if (this.dialect.isLiveConfigured() && this.translation.isLiveConfigured()) {
-        sinhalaText = await this.dialect.normalizeSinglishIfNeeded(sinhalaText);
-        const trResult = await this.translation.translateSinhalaToTamil(sinhalaText);
-        const diaResult = await this.dialect.adapt(sinhalaText, trResult.translatedText);
-        literalTamilText = trResult.translatedText;
-        batticaloaTamilText = diaResult.adaptedTamil;
-        usedMock = trResult.isMock || diaResult.isMock;
-      } else {
-        const parsed = interpretSinglishOrSinhala(sinhalaText);
-        sinhalaText = parsed.sinhalaText;
-        literalTamilText = parsed.literalTamilText;
-        batticaloaTamilText = parsed.batticaloaTamilText;
-        usedMock = true;
+    if (this.dialect.isLiveConfigured() && this.translation.isLiveConfigured()) {
+      const aiCheck = await this.dialect.validateAndNormalizeUtterance(
+        isSinglishInput(trimmed) ? dictCheck.correctedSinglishText || trimmed : sinhalaText
+      );
+      if (!aiCheck.isMeaningful) {
+        return {
+          isMeaningful: false,
+          rejectionReason: aiCheck.reason ?? 'Sentence has no clear meaning; translation skipped.',
+          dictionaryCorrections: dictCheck.corrections,
+          sinhalaText: trimmed,
+          literalTamilText: '',
+          batticaloaTamilText: '',
+          voiceId,
+          isMock: false,
+        };
       }
-    } else {
+      sinhalaText = aiCheck.correctedSinhala || sinhalaText;
       const trResult = await this.translation.translateSinhalaToTamil(sinhalaText);
       const diaResult = await this.dialect.adapt(sinhalaText, trResult.translatedText);
       literalTamilText = trResult.translatedText;
       batticaloaTamilText = diaResult.adaptedTamil;
       usedMock = trResult.isMock || diaResult.isMock;
+    } else {
+      const parsed = interpretSinglishOrSinhala(trimmed);
+      if (!parsed.isMeaningful) {
+        return {
+          isMeaningful: false,
+          rejectionReason: parsed.rejectionReason,
+          dictionaryCorrections: [],
+          sinhalaText: trimmed,
+          literalTamilText: '',
+          batticaloaTamilText: '',
+          voiceId,
+          isMock: true,
+        };
+      }
+      sinhalaText = parsed.sinhalaText;
+      literalTamilText = parsed.literalTamilText;
+      batticaloaTamilText = parsed.batticaloaTamilText;
+      usedMock = true;
     }
 
     let audioBase64: string | undefined;
@@ -203,6 +284,8 @@ export class InterpretationPipeline {
     }
 
     return {
+      isMeaningful: true,
+      dictionaryCorrections: dictCheck.corrections,
       sinhalaText,
       literalTamilText,
       batticaloaTamilText,

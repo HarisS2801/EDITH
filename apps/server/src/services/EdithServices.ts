@@ -124,11 +124,13 @@ export class BatticaloaDialectAdapterService {
     });
   }
 
-  async normalizeSinglishIfNeeded(text: string): Promise<string> {
+  async validateAndNormalizeUtterance(
+    text: string
+  ): Promise<{ isMeaningful: boolean; reason?: string; correctedSinhala: string }> {
     if (this.liveProvider.isConfigured()) {
-      return this.liveProvider.convertSinglishToSinhala(text);
+      return this.liveProvider.validateAndNormalizeUtterance(text);
     }
-    return text;
+    return { isMeaningful: true, correctedSinhala: text };
   }
 }
 

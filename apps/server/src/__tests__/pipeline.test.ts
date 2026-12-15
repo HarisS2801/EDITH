@@ -4,6 +4,7 @@ import {
   DEFAULT_EDITH_SETTINGS,
   interpretSinglishOrSinhala,
   isSinglishInput,
+  validateAndCorrectUtterance,
   type ServerWsEvent,
 } from '@edith/shared';
 import { analyzeLinear16Pcm } from '../audio/pcmVad.js';
@@ -68,9 +69,26 @@ describe('EDITH Server VAD, Queue, Session & WebSocket Pipeline', () => {
     expect(greeting.batticaloaTamilText).toContain('எப்படி');
 
     const novel = interpretSinglishOrSinhala('mama kolamba yanna');
+    expect(novel.isMeaningful).toBe(true);
     expect(novel.detectedScript).toBe('singlish');
     expect(novel.sinhalaText).toContain('මම');
     expect(novel.batticaloaTamilText).toContain('கொழும்பு');
+  });
+
+  it('snaps misspelled Singlish to Sinhala dictionary and rejects gibberish without translating', () => {
+    const corrected = validateAndCorrectUtterance('kohmada wathra denna');
+    expect(corrected.isMeaningful).toBe(true);
+    expect(corrected.correctedSinhalaText).toContain('කොහොමද');
+    expect(corrected.correctedSinhalaText).toContain('වතුර');
+    expect(corrected.corrections.length).toBeGreaterThanOrEqual(2);
+
+    const gibberish = interpretSinglishOrSinhala('asdfgh xkqz blabla');
+    expect(gibberish.isMeaningful).toBe(false);
+    expect(gibberish.batticaloaTamilText).toBe('');
+
+    const particleOnly = interpretSinglishOrSinhala('eka');
+    expect(particleOnly.isMeaningful).toBe(false);
+    expect(particleOnly.batticaloaTamilText).toBe('');
   });
 
   it('handles REST health & WebSocket audio.segment lifecycle in mock mode', async () => {

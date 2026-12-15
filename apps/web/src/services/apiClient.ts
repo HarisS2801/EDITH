@@ -84,6 +84,9 @@ export async function testTextPipeline(payload: {
   speechSpeed: number;
   synthesizeAudio?: boolean;
 }): Promise<{
+  isMeaningful?: boolean;
+  rejectionReason?: string;
+  dictionaryCorrections?: Array<{ original: string; corrected: string; sinhala: string }>;
   sinhalaText: string;
   literalTamilText: string;
   batticaloaTamilText: string;

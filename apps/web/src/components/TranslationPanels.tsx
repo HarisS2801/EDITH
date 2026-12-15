@@ -40,6 +40,10 @@ const STATUS_STYLES: Record<
     label: 'Low Confidence',
     badgeClass: 'border-[#D9A45B]/45 bg-[#D9A45B]/15 text-[#D9A45B]',
   },
+  unintelligible: {
+    label: 'No Clear Meaning',
+    badgeClass: 'border-white/15 bg-white/[0.05] text-[#9DA2AD]',
+  },
   error: {
     label: 'Failed',
     badgeClass: 'border-[#E06D6D]/40 bg-[#E06D6D]/10 text-[#E06D6D]',
@@ -167,6 +171,15 @@ export const TranslationPanels: React.FC = () => {
                       {seg.sinhalaText}
                     </p>
 
+                    {seg.dictionaryCorrections && seg.dictionaryCorrections.length > 0 && (
+                      <p className="mt-2 text-[11px] text-[#48B58A]">
+                        Dictionary matched:{' '}
+                        {seg.dictionaryCorrections
+                          .map((c) => `${c.original} → ${c.sinhala}`)
+                          .join(', ')}
+                      </p>
+                    )}
+
                     {seg.confidence > 0 && seg.confidence < 0.72 && (
                       <p className="mt-2 flex items-center gap-1.5 text-[11px] text-[#D9A45B]">
                         <AlertTriangle className="h-3.5 w-3.5" />
@@ -276,6 +289,11 @@ export const TranslationPanels: React.FC = () => {
 
                   {seg.errorMessage ? (
                     <p className="text-xs text-[#E06D6D]">{seg.errorMessage}</p>
+                  ) : seg.status === 'unintelligible' || seg.isMeaningful === false ? (
+                    <p className="text-xs italic text-[#9DA2AD]">
+                      {seg.rejectionReason ||
+                        'Sentence has no clear Sinhala meaning — translation and audio skipped.'}
+                    </p>
                   ) : displayTamil ? (
                     <p className="font-tamil text-[16px] leading-relaxed text-[#F4F2ED]">
                       {displayTamil}
