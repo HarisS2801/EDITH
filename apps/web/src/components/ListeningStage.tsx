@@ -9,12 +9,11 @@ import {
   Play,
   Send,
   ShieldCheck,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { SIMULATION_SCENARIOS, useEdith } from '../stores/useEdithStore';
+import { useEdith } from '../stores/useEdithStore';
 import { WaveformVisualizer } from './WaveformVisualizer';
 
 export const ListeningStage: React.FC = () => {
@@ -35,7 +34,6 @@ export const ListeningStage: React.FC = () => {
     pauseListening,
     resumeListening,
     stopListening,
-    runSimulationScenario,
     runQuickTextInterpret,
   } = useEdith();
 
@@ -264,45 +262,29 @@ export const ListeningStage: React.FC = () => {
         </div>
       </div>
 
-      {/* Prototype Simulation & Text Pipeline Bar */}
+      {/* Text Pipeline Bar */}
       <div className="border-t border-white/[0.06] pt-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-[#8D93A0]">
-              <Sparkles className="h-3 w-3 text-[#D9A45B]" />
-              Simulate Sinhala:
-            </span>
-            {SIMULATION_SCENARIOS.map((sc) => (
-              <button
-                key={sc.id}
-                type="button"
-                onClick={() => void runSimulationScenario(sc)}
-                className="rounded-lg border border-white/[0.08] bg-[#171B23] px-2.5 py-1 text-xs text-[#D6D8DD] transition hover:border-[#D9A45B]/45 hover:text-[#F4F2ED]"
-              >
-                {sc.label}
-              </button>
-            ))}
-          </div>
-
-          <form onSubmit={(e) => void handleQuickSubmit(e)} className="flex items-center gap-2">
-            <input
-              type="text"
-              value={testInput}
-              onChange={(e) => setTestInput(e.target.value)}
-              placeholder="Or type Sinhala to test pipeline…"
-              className="font-sinhala w-full rounded-lg border border-white/[0.08] bg-[#0B0D10] px-3 py-1.5 text-xs text-[#F4F2ED] placeholder-[#676C77] focus:border-[#D9A45B]/60 focus:outline-none sm:w-64"
-            />
-            <button
-              type="submit"
-              disabled={!testInput.trim() || testingText}
-              aria-label="Translate Sinhala test text"
-              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#1A1F28] px-3 py-1.5 text-xs font-medium text-[#F4F2ED] transition hover:border-white/25 disabled:opacity-40"
-            >
-              <Send className="h-3.5 w-3.5 text-[#D9A45B]" />
-              <span>{testingText ? '…' : 'Test'}</span>
-            </button>
-          </form>
-        </div>
+        <form
+          onSubmit={(e) => void handleQuickSubmit(e)}
+          className="mx-auto flex max-w-md items-center gap-2"
+        >
+          <input
+            type="text"
+            value={testInput}
+            onChange={(e) => setTestInput(e.target.value)}
+            placeholder="Type Sinhala to test pipeline…"
+            className="font-sinhala w-full rounded-lg border border-white/[0.08] bg-[#0B0D10] px-3 py-1.5 text-xs text-[#F4F2ED] placeholder-[#676C77] focus:border-[#D9A45B]/60 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!testInput.trim() || testingText}
+            aria-label="Translate Sinhala test text"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#1A1F28] px-3 py-1.5 text-xs font-medium text-[#F4F2ED] transition hover:border-white/25 disabled:opacity-40"
+          >
+            <Send className="h-3.5 w-3.5 text-[#D9A45B]" />
+            <span>{testingText ? '…' : 'Test'}</span>
+          </button>
+        </form>
       </div>
     </section>
   );
