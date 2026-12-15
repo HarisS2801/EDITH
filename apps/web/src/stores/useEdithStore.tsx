@@ -1,0 +1,745 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_EDITH_SETTINGS,
+  type ConnectionStatus,
+  type DialectExampleSentence,
+  type DialectGlossaryEntry,
+  type EarphoneStatus,
+  type EdithSettings,
+  type ListeningState,
+  type ProviderHealth,
+  type ServerWsEvent,
+  type SimulationScenario,
+  type TranslationSegment,
+  type UserCorrectionRecord,
+  type VoiceOption,
+} from '../types';
+import { AudioCaptureService } from '../services/audioCapture';
+import { AudioPlaybackQueue } from '../services/audioPlaybackQueue';
+import {
+  addGlossaryEntry,
+  fetchCorrections,
+  fetchDialectData,
+  fetchHealth,
+  fetchVoices,
+  submitCorrection,
+  testTextPipeline,
+} from '../services/apiClient';
+import {
+  FALLBACK_TAMIL_VOICES,
+  MOCK_INITIAL_SEGMENTS,
+  SEED_EXAMPLES_PREVIEW,
+  SEED_GLOSSARY_PREVIEW,
+  SIMULATION_SCENARIOS,
+} from '../services/mockConversationData';
+import { EdithWsClient } from '../services/wsClient';
+
+const SETTINGS_STORAGE_KEY = 'edith.settings.v1';
+const PRIVACY_STORAGE_KEY = 'edith.privacyAccepted.v1';
+
+interface EdithContextValue {
+  settings: EdithSettings;
+  updateSettings: (patch: Partial<EdithSettings>) => void;
+  listeningState: ListeningState;
+  connectionStatus: ConnectionStatus;
+  providerHealth: ProviderHealth | null;
+  mockMode: boolean;
+  segments: TranslationSegment[];
+  interimTranscript: string;
+  isSpeechActive: boolean;
+  simulatedEnergy: number;
+  analyserNode: AnalyserNode | null;
+  playingSegmentId: string | null;
+  queuedAudioCount: number;
+  muted: boolean;
+  toggleMute: () => void;
+  elapsedSeconds: number;
+  earphoneStatus: EarphoneStatus;
+  voices: VoiceOption[];
+  glossary: DialectGlossaryEntry[];
+  examples: DialectExampleSentence[];
+  corrections: UserCorrectionRecord[];
+  privacyAccepted: boolean;
+  acceptPrivacy: () => void;
+  errorBanner: string | null;
+  dismissError: () => void;
+  micPermissionError: string | null;
+  startListening: () => Promise<void>;
+  pauseListening: () => void;
+  resumeListening: () => void;
+  stopListening: () => void;
+  clearConversation: () => void;
+  replaySegment: (segment: TranslationSegment) => Promise<void>;
+  runSimulationScenario: (scenario: SimulationScenario) => Promise<void>;
+  runQuickTextInterpret: (sinhalaText: string) => Promise<void>;
+  saveCorrection: (payload: {
+    segmentId: string;
+    sinhalaText: string;
+    literalTamilText: string;
+    suggestedBatticaloaTamil: string;
+    correctedBatticaloaTamil: string;
+    notes?: string;
+  }) => Promise<void>;
+  createGlossaryItem: (payload: {
+    standardTamil: string;
+    batticaloaTamil: string;
+    sinhalaCue?: string;
+    category: DialectGlossaryEntry['category'];
+    usageNote: string;
+  }) => Promise<void>;
+}
+
+const EdithContext = createContext<EdithContextValue | null>(null);
+
+function loadStoredSettings(): EdithSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_EDITH_SETTINGS;
+    return { ...DEFAULT_EDITH_SETTINGS, ...(JSON.parse(raw) as Partial<EdithSettings>) };
+  } catch {
+    return DEFAULT_EDITH_SETTINGS;
+  }
+}
+
+export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [settings, setSettings] = useState<EdithSettings>(loadStoredSettings);
+  const [listeningState, setListeningState] = useState<ListeningState>('idle');
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
+  const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
+  const [mockMode, setMockMode] = useState<boolean>(true);
+
+  const [segments, setSegments] = useState<TranslationSegment[]>(MOCK_INITIAL_SEGMENTS);
+  const [interimTranscript, setInterimTranscript] = useState<string>('');
+  const [isSpeechActive, setIsSpeechActive] = useState<boolean>(false);
+  const [simulatedEnergy, setSimulatedEnergy] = useState<number>(0);
+  const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
+  const [playingSegmentId, setPlayingSegmentId] = useState<string | null>(null);
+  const [queuedAudioCount, setQueuedAudioCount] = useState<number>(0);
+  const [muted, setMuted] = useState<boolean>(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [micPermissionError, setMicPermissionError] = useState<string | null>(null);
+  const [privacyAccepted, setPrivacyAccepted] = useState<boolean>(() => {
+    return localStorage.getItem(PRIVACY_STORAGE_KEY) === 'true';
+  });
+
+  const [voices, setVoices] = useState<VoiceOption[]>(FALLBACK_TAMIL_VOICES);
+  const [glossary, setGlossary] = useState<DialectGlossaryEntry[]>(SEED_GLOSSARY_PREVIEW);
+  const [examples, setExamples] = useState<DialectExampleSentence[]>(SEED_EXAMPLES_PREVIEW);
+  const [corrections, setCorrections] = useState<UserCorrectionRecord[]>([]);
+  const [earphoneStatus, setEarphoneStatus] = useState<EarphoneStatus>({
+    detected: false,
+    label: 'Default Audio Output',
+    deviceCount: 1,
+    isBluetoothOrHeadset: false,
+  });
+
+  const sessionIdRef = useRef<string>(`edith-${crypto.randomUUID().slice(0, 8)}`);
+  const sequenceRef = useRef<number>(1);
+  const settingsRef = useRef<EdithSettings>(settings);
+  settingsRef.current = settings;
+
+  const wsRef = useRef<EdithWsClient | null>(null);
+  const captureRef = useRef<AudioCaptureService | null>(null);
+  const playbackRef = useRef<AudioPlaybackQueue | null>(null);
+
+  // Initialize Playback Queue once
+  if (!playbackRef.current) {
+    playbackRef.current = new AudioPlaybackQueue({
+      onPlaybackStart: (segmentId) => {
+        setPlayingSegmentId(segmentId);
+        setSegments((prev) =>
+          prev.map((s) => (s.id === segmentId ? { ...s, status: 'playing' } : s))
+        );
+      },
+      onPlaybackEnd: (segmentId, sequenceNumber) => {
+        setPlayingSegmentId((curr) => (curr === segmentId ? null : curr));
+        setSegments((prev) =>
+          prev.map((s) =>
+            s.id === segmentId && s.status === 'playing' ? { ...s, status: 'completed' } : s
+          )
+        );
+        wsRef.current?.send({
+          type: 'audio.playback.completed',
+          sessionId: sessionIdRef.current,
+          sequenceNumber,
+          segmentId,
+        });
+      },
+      onQueueChange: (count) => {
+        setQueuedAudioCount(count);
+      },
+    });
+  }
+
+  // Detect audio output devices (earphones / headphones)
+  const refreshAudioOutputs = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices.filter((d) => d.kind === 'audiooutput');
+      const headset = outputs.find((d) =>
+        /headphone|earphone|airpods|buds|headset|bluetooth|hands-free|usb audio/i.test(d.label)
+      );
+      setEarphoneStatus({
+        detected: Boolean(headset),
+        label: headset?.label || outputs[0]?.label || 'System Audio Output',
+        deviceCount: outputs.length || 1,
+        isBluetoothOrHeadset: Boolean(headset),
+      });
+    } catch {
+      // Ignore enumerateDevices restrictions before permission
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAudioOutputs();
+    const handler = () => void refreshAudioOutputs();
+    navigator.mediaDevices?.addEventListener?.('devicechange', handler);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', handler);
+    };
+  }, [refreshAudioOutputs]);
+
+  // Load backend metadata if server is running
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const health = await fetchHealth();
+        if (!active) return;
+        setProviderHealth(health);
+        setMockMode(health.mockMode);
+      } catch {
+        if (!active) return;
+        setMockMode(true);
+      }
+
+      try {
+        const v = await fetchVoices();
+        if (active && v.voices.length > 0) setVoices(v.voices);
+      } catch {
+        // Keep curated fallback voices in Phase 1 prototype mode
+      }
+
+      try {
+        const d = await fetchDialectData();
+        if (active) {
+          setGlossary(d.glossary);
+          setExamples(d.examples);
+        }
+      } catch {
+        // Keep starter glossary preview
+      }
+
+      try {
+        const c = await fetchCorrections();
+        if (active) setCorrections(c);
+      } catch {
+        // Ignore when offline
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Handle Server WebSocket Events
+  const handleServerEvent = useCallback((event: ServerWsEvent) => {
+    switch (event.type) {
+      case 'session.started': {
+        setMockMode(event.mockMode);
+        break;
+      }
+      case 'transcript.partial': {
+        setInterimTranscript(event.sinhalaText);
+        break;
+      }
+      case 'transcript.final': {
+        setInterimTranscript('');
+        setSegments((prev) => {
+          const exists = prev.some((s) => s.id === event.segmentId);
+          const nextSeg: TranslationSegment = {
+            id: event.segmentId,
+            sessionId: event.sessionId,
+            sequenceNumber: event.sequenceNumber,
+            timestamp: event.timestamp,
+            sinhalaText: event.sinhalaText,
+            literalTamilText: '',
+            batticaloaTamilText: '',
+            confidence: event.confidence,
+            status: event.isLowConfidence ? 'low_confidence' : 'translating',
+            isMock: event.isMock,
+          };
+          if (exists) {
+            return prev.map((s) => (s.id === event.segmentId ? { ...s, ...nextSeg } : s));
+          }
+          return [nextSeg, ...prev];
+        });
+        break;
+      }
+      case 'translation.completed': {
+        setSegments((prev) =>
+          prev.map((s) =>
+            s.id === event.segmentId
+              ? {
+                  ...s,
+                  sinhalaText: event.sinhalaText,
+                  literalTamilText: event.literalTamilText,
+                  batticaloaTamilText: event.batticaloaTamilText,
+                  latencyMs: event.latencyMs,
+                  status: 'synthesizing',
+                  isMock: event.isMock,
+                }
+              : s
+          )
+        );
+        break;
+      }
+      case 'audio.ready': {
+        const currentSettings = settingsRef.current;
+        let batticaloaText = '';
+        setSegments((prev) =>
+          prev.map((s) => {
+            if (s.id !== event.segmentId) return s;
+            batticaloaText = s.batticaloaTamilText;
+            return {
+              ...s,
+              audioBase64: event.audioBase64,
+              audioMimeType: event.audioMimeType,
+              latencyMs: event.latencyMs,
+              status: currentSettings.autoPlay ? 'ready' : 'completed',
+              isMock: event.isMock,
+            };
+          })
+        );
+
+        if (currentSettings.autoPlay) {
+          playbackRef.current?.enqueue({
+            segmentId: event.segmentId,
+            sequenceNumber: event.sequenceNumber,
+            audioBase64: event.audioBase64 || undefined,
+            audioMimeType: event.audioMimeType,
+            fallbackText: batticaloaText || undefined,
+            speechSpeed: currentSettings.speechSpeed,
+            volume: currentSettings.volume,
+          });
+        } else {
+          playbackRef.current?.skipSequence(event.sequenceNumber);
+        }
+        break;
+      }
+      case 'session.error': {
+        setErrorBanner(event.message);
+        if (event.sequenceNumber !== undefined) {
+          playbackRef.current?.skipSequence(event.sequenceNumber);
+        }
+        if (event.segmentId) {
+          setSegments((prev) =>
+            prev.map((s) =>
+              s.id === event.segmentId
+                ? { ...s, status: 'error', errorMessage: event.message }
+                : s
+            )
+          );
+        }
+        if (!event.recoverable) {
+          setListeningState('error');
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }, []);
+
+  // Connect WebSocket on mount
+  useEffect(() => {
+    const client = new EdithWsClient({
+      onStatusChange: (status) => setConnectionStatus(status),
+      onEvent: handleServerEvent,
+    });
+    wsRef.current = client;
+    client.connect();
+
+    return () => {
+      client.disconnect();
+      captureRef.current?.stop();
+      playbackRef.current?.stopCurrent();
+    };
+  }, [handleServerEvent]);
+
+  // Session duration timer
+  useEffect(() => {
+    if (listeningState !== 'listening') return;
+    const id = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [listeningState]);
+
+  const updateSettings = useCallback((patch: Partial<EdithSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      captureRef.current?.updateSettings(next);
+      playbackRef.current?.setVolume(next.volume);
+      wsRef.current?.send({
+        type: 'settings.update',
+        sessionId: sessionIdRef.current,
+        settings: patch,
+      });
+      return next;
+    });
+  }, []);
+
+  const acceptPrivacy = useCallback(() => {
+    setPrivacyAccepted(true);
+    localStorage.setItem(PRIVACY_STORAGE_KEY, 'true');
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      playbackRef.current?.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const startListening = useCallback(async () => {
+    setMicPermissionError(null);
+    setErrorBanner(null);
+
+    if (!privacyAccepted) {
+      setPrivacyAccepted(true);
+      localStorage.setItem(PRIVACY_STORAGE_KEY, 'true');
+    }
+
+    const newSessionId = `edith-${crypto.randomUUID().slice(0, 8)}`;
+    sessionIdRef.current = newSessionId;
+    sequenceRef.current = 1;
+    playbackRef.current?.reset(1);
+
+    const capture = new AudioCaptureService(settingsRef.current, {
+      onSpeechActivity: (active, rms) => {
+        setIsSpeechActive(active);
+        setSimulatedEnergy(Math.min(1, rms * 14));
+      },
+      onSpeechSegment: (payload) => {
+        const seq = sequenceRef.current;
+        sequenceRef.current += 1;
+        const sent = wsRef.current?.send({
+          type: 'audio.segment',
+          sessionId: sessionIdRef.current,
+          sequenceNumber: seq,
+          sampleRate: payload.sampleRate,
+          encoding: 'LINEAR16',
+          durationMs: payload.durationMs,
+          audioBase64: payload.audioBase64,
+        });
+        if (!sent) {
+          setErrorBanner('WebSocket disconnected. Reconnecting to interpreter server...');
+        }
+      },
+      onError: (msg) => {
+        setMicPermissionError(msg);
+        setListeningState('error');
+      },
+    });
+
+    try {
+      await capture.start();
+      captureRef.current = capture;
+      setAnalyserNode(capture.getAnalyser());
+      void refreshAudioOutputs();
+
+      wsRef.current?.send({
+        type: 'session.start',
+        sessionId: newSessionId,
+        settings: settingsRef.current,
+        privacyAccepted: true,
+      });
+
+      setElapsedSeconds(0);
+      setListeningState('listening');
+    } catch (err) {
+      const message =
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Microphone permission was denied. Allow microphone access in your browser site settings to listen to nearby Sinhala speech.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to access microphone.';
+      setMicPermissionError(message);
+      setListeningState('idle');
+    }
+  }, [privacyAccepted, refreshAudioOutputs]);
+
+  const pauseListening = useCallback(() => {
+    captureRef.current?.pause();
+    wsRef.current?.send({ type: 'session.pause', sessionId: sessionIdRef.current });
+    setIsSpeechActive(false);
+    setListeningState('paused');
+  }, []);
+
+  const resumeListening = useCallback(() => {
+    captureRef.current?.resume();
+    wsRef.current?.send({ type: 'session.resume', sessionId: sessionIdRef.current });
+    setListeningState('listening');
+  }, []);
+
+  const stopListening = useCallback(() => {
+    captureRef.current?.stop();
+    captureRef.current = null;
+    setAnalyserNode(null);
+    setIsSpeechActive(false);
+    setSimulatedEnergy(0);
+    setInterimTranscript('');
+    playbackRef.current?.stopCurrent();
+    wsRef.current?.send({ type: 'session.stop', sessionId: sessionIdRef.current });
+    setListeningState('idle');
+  }, []);
+
+  const clearConversation = useCallback(() => {
+    playbackRef.current?.reset(sequenceRef.current);
+    setSegments([]);
+    setInterimTranscript('');
+    setElapsedSeconds(0);
+  }, []);
+
+  const replaySegment = useCallback(async (segment: TranslationSegment) => {
+    await playbackRef.current?.playSingleNow({
+      segmentId: segment.id,
+      sequenceNumber: segment.sequenceNumber,
+      audioBase64: segment.audioBase64,
+      audioMimeType: segment.audioMimeType,
+      fallbackText: segment.userCorrectedText || segment.batticaloaTamilText,
+      speechSpeed: settingsRef.current.speechSpeed,
+      volume: settingsRef.current.volume,
+    });
+  }, []);
+
+  const runSimulationScenario = useCallback(async (scenario: SimulationScenario) => {
+    const seq = sequenceRef.current;
+    sequenceRef.current += 1;
+    const segmentId = `sim-${Date.now()}-${seq}`;
+
+    setInterimTranscript(scenario.sinhalaText.slice(0, Math.ceil(scenario.sinhalaText.length * 0.55)) + '…');
+    setIsSpeechActive(true);
+    setSimulatedEnergy(0.75);
+
+    await new Promise((r) => window.setTimeout(r, 420));
+    setIsSpeechActive(false);
+    setSimulatedEnergy(0);
+    setInterimTranscript('');
+
+    const newSegment: TranslationSegment = {
+      id: segmentId,
+      sessionId: sessionIdRef.current,
+      sequenceNumber: seq,
+      timestamp: new Date().toISOString(),
+      sinhalaText: scenario.sinhalaText,
+      literalTamilText: scenario.literalTamilText,
+      batticaloaTamilText: scenario.batticaloaTamilText,
+      confidence: scenario.confidence,
+      status: settingsRef.current.autoPlay ? 'ready' : 'completed',
+      isMock: true,
+      latencyMs: { sttMs: 560, translationMs: 170, dialectMs: 380, ttsMs: 260, totalMs: 1370 },
+    };
+
+    setSegments((prev) => [newSegment, ...prev]);
+
+    if (settingsRef.current.autoPlay) {
+      playbackRef.current?.enqueue({
+        segmentId,
+        sequenceNumber: seq,
+        fallbackText: scenario.batticaloaTamilText,
+        speechSpeed: settingsRef.current.speechSpeed,
+        volume: settingsRef.current.volume,
+      });
+    }
+  }, []);
+
+  const runQuickTextInterpret = useCallback(async (sinhalaText: string) => {
+    const trimmed = sinhalaText.trim();
+    if (!trimmed) return;
+    const seq = sequenceRef.current;
+    sequenceRef.current += 1;
+    const segmentId = `text-${Date.now()}-${seq}`;
+
+    const pending: TranslationSegment = {
+      id: segmentId,
+      sessionId: sessionIdRef.current,
+      sequenceNumber: seq,
+      timestamp: new Date().toISOString(),
+      sinhalaText: trimmed,
+      literalTamilText: '',
+      batticaloaTamilText: '',
+      confidence: 1,
+      status: 'translating',
+    };
+    setSegments((prev) => [pending, ...prev]);
+
+    try {
+      const result = await testTextPipeline({
+        sinhalaText: trimmed,
+        voiceId: settingsRef.current.voiceId,
+        speechSpeed: settingsRef.current.speechSpeed,
+        synthesizeAudio: true,
+      });
+
+      setSegments((prev) =>
+        prev.map((s) =>
+          s.id === segmentId
+            ? {
+                ...s,
+                literalTamilText: result.literalTamilText,
+                batticaloaTamilText: result.batticaloaTamilText,
+                audioBase64: result.audioBase64,
+                audioMimeType: result.audioMimeType,
+                status: settingsRef.current.autoPlay ? 'ready' : 'completed',
+                isMock: result.isMock,
+              }
+            : s
+        )
+      );
+
+      if (settingsRef.current.autoPlay) {
+        playbackRef.current?.enqueue({
+          segmentId,
+          sequenceNumber: seq,
+          audioBase64: result.audioBase64,
+          audioMimeType: result.audioMimeType,
+          fallbackText: result.batticaloaTamilText,
+          speechSpeed: settingsRef.current.speechSpeed,
+          volume: settingsRef.current.volume,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Interpretation failed';
+      setErrorBanner(msg);
+      setSegments((prev) =>
+        prev.map((s) => (s.id === segmentId ? { ...s, status: 'error', errorMessage: msg } : s))
+      );
+    }
+  }, []);
+
+  const saveCorrection = useCallback(
+    async (payload: {
+      segmentId: string;
+      sinhalaText: string;
+      literalTamilText: string;
+      suggestedBatticaloaTamil: string;
+      correctedBatticaloaTamil: string;
+      notes?: string;
+    }) => {
+      setSegments((prev) =>
+        prev.map((s) =>
+          s.id === payload.segmentId
+            ? { ...s, userCorrectedText: payload.correctedBatticaloaTamil }
+            : s
+        )
+      );
+
+      try {
+        const saved = await submitCorrection(payload);
+        setCorrections((prev) => [saved, ...prev]);
+      } catch {
+        // Optimistically store locally when backend is offline in pure UI mode
+        setCorrections((prev) => [
+          {
+            id: `local-${Date.now()}`,
+            ...payload,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev,
+        ]);
+      }
+    },
+    []
+  );
+
+  const createGlossaryItem = useCallback(
+    async (payload: {
+      standardTamil: string;
+      batticaloaTamil: string;
+      sinhalaCue?: string;
+      category: DialectGlossaryEntry['category'];
+      usageNote: string;
+    }) => {
+      try {
+        const entry = await addGlossaryEntry(payload);
+        setGlossary((prev) => [entry, ...prev]);
+      } catch {
+        setGlossary((prev) => [
+          {
+            id: `local-gl-${Date.now()}`,
+            ...payload,
+            validationStatus: 'pending_native_review',
+            source: 'Local session entry (pending native review)',
+            updatedAt: new Date().toISOString(),
+          },
+          ...prev,
+        ]);
+      }
+    },
+    []
+  );
+
+  return (
+    <EdithContext.Provider
+      value={{
+        settings,
+        updateSettings,
+        listeningState,
+        connectionStatus,
+        providerHealth,
+        mockMode,
+        segments,
+        interimTranscript,
+        isSpeechActive,
+        simulatedEnergy,
+        analyserNode,
+        playingSegmentId,
+        queuedAudioCount,
+        muted,
+        toggleMute,
+        elapsedSeconds,
+        earphoneStatus,
+        voices,
+        glossary,
+        examples,
+        corrections,
+        privacyAccepted,
+        acceptPrivacy,
+        errorBanner,
+        dismissError: () => setErrorBanner(null),
+        micPermissionError,
+        startListening,
+        pauseListening,
+        resumeListening,
+        stopListening,
+        clearConversation,
+        replaySegment,
+        runSimulationScenario,
+        runQuickTextInterpret,
+        saveCorrection,
+        createGlossaryItem,
+      }}
+    >
+      {children}
+    </EdithContext.Provider>
+  );
+};
+
+export function useEdith(): EdithContextValue {
+  const ctx = useContext(EdithContext);
+  if (!ctx) throw new Error('useEdith must be used inside EdithProvider');
+  return ctx;
+}
+
+export { SIMULATION_SCENARIOS };

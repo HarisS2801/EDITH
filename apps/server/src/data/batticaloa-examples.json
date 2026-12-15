@@ -1,0 +1,32 @@
+[
+  {
+    "id": "ex-1",
+    "sinhala": "ඔයාගේ ටිකට් එක රුපියල් දෙසීය පනහයි.",
+    "literalTamil": "உங்கள் டிக்கெட் இருநூற்று ஐம்பது ரூபாய்.",
+    "batticaloaTamil": "உங்கட டிக்கெட் இருநூத்தி அம்பது ரூபா.",
+    "context": "Transport fare statement",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  },
+  {
+    "id": "ex-2",
+    "sinhala": "බස් එක තව විනාඩි දහයකින් එනවා, කරුණාකරලා මෙතන ඉන්න.",
+    "literalTamil": "பேருந்து இன்னும் பத்து நிமிடங்களில் வரும், தயவுசெய்து இங்கே இருங்கள்.",
+    "batticaloaTamil": "பஸ் இன்னும் பத்து நிமிசத்தால வரும், தயவுசெஞ்சு இங்கயே நில்லுங்கோ.",
+    "context": "Waiting at a bus stop",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  },
+  {
+    "id": "ex-3",
+    "sinhala": "හැඳුනුම්පතයි පෝරමයයි කවුන්ටර් තුනට දෙන්න.",
+    "literalTamil": "அடையாள அட்டையையும் படிவத்தையும் கவுண்டர் மூன்றில் கொடுங்கள்.",
+    "batticaloaTamil": "ஐடி கார்டையும் போர்மையும் மூண்டாம் கவுண்டர்ல குடுங்கோ.",
+    "context": "Public office / bank counter",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  }
+]

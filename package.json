@@ -1,0 +1,28 @@
+{
+  "name": "edith",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EDITH — Real-Time Sinhala to Batticaloa Tamil Voice Interpreter",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev --workspace=@edith/server\" \"npm run dev --workspace=@edith/web\"",
+    "dev:server": "npm run dev --workspace=@edith/server",
+    "dev:web": "npm run dev --workspace=@edith/web",
+    "build": "npm run build --workspace=@edith/shared && npm run build --workspace=@edith/server && npm run build --workspace=@edith/web",
+    "test": "npm test --workspace=@edith/server && npm test --workspace=@edith/web",
+    "validate:apis": "npm run validate:apis --workspace=@edith/server",
+    "typecheck": "npm run typecheck --workspace=@edith/shared && npm run typecheck --workspace=@edith/server && npm run typecheck --workspace=@edith/web",
+    "start": "npm run start --workspace=@edith/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

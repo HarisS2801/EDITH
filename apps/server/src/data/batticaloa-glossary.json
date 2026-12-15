@@ -1,0 +1,57 @@
+[
+  {
+    "id": "gl-1",
+    "standardTamil": "உங்கள் / உங்களுடைய",
+    "batticaloaTamil": "உங்கட",
+    "sinhalaCue": "ඔයාගේ / ඔබේ",
+    "category": "pronoun",
+    "usageNote": "Natural spoken possessive pronoun in Eastern / Batticaloa conversation; avoid formal உங்களுடைய",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  },
+  {
+    "id": "gl-2",
+    "standardTamil": "செல்லுங்கள் / வாருங்கள் / கொடுங்கள்",
+    "batticaloaTamil": "போங்கோ / வாங்கோ / குடுங்கோ",
+    "sinhalaCue": "යන්න / එන්න / දෙන්න",
+    "category": "respectful",
+    "usageNote": "Polite everyday spoken imperative suffix (-ங்கோ) rather than textbook (-உங்கள்)",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  },
+  {
+    "id": "gl-3",
+    "standardTamil": "இங்கு / அங்கே",
+    "batticaloaTamil": "இங்க / அங்க",
+    "sinhalaCue": "මෙතන / එතන",
+    "category": "vocabulary",
+    "usageNote": "Everyday spoken locative forms",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  },
+  {
+    "id": "gl-4",
+    "standardTamil": "பொருட்கள் / சாமான்கள்",
+    "batticaloaTamil": "சாமான்",
+    "sinhalaCue": "බඩු",
+    "category": "vocabulary",
+    "usageNote": "Natural spoken noun for goods/items; avoid formal பொருட்கள் in casual speech",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  },
+  {
+    "id": "gl-5",
+    "standardTamil": "இன்று / இப்போது",
+    "batticaloaTamil": "இண்டைக்கு / இப்ப",
+    "sinhalaCue": "අද / දැන්",
+    "category": "vocabulary",
+    "usageNote": "Conversational time words; avoid written இன்று / தற்போது",
+    "validationStatus": "pending_native_review",
+    "source": "Starter candidate — requires native Batticaloa Town speaker validation",
+    "updatedAt": "2026-12-15T00:00:00.000Z"
+  }
+]
