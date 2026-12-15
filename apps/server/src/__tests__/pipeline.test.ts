@@ -1,6 +1,11 @@
 import { describe, expect, it, afterAll } from 'vitest';
 import WebSocket from 'ws';
-import { DEFAULT_EDITH_SETTINGS, type ServerWsEvent } from '@edith/shared';
+import {
+  DEFAULT_EDITH_SETTINGS,
+  interpretSinglishOrSinhala,
+  isSinglishInput,
+  type ServerWsEvent,
+} from '@edith/shared';
 import { analyzeLinear16Pcm } from '../audio/pcmVad.js';
 import { AudioPlaybackQueueService, SessionService } from '../services/SessionService.js';
 import { createEdithApp } from '../index.js';
@@ -51,6 +56,21 @@ describe('EDITH Server VAD, Queue, Session & WebSocket Pipeline', () => {
     expect(sessions.isDuplicateTranscript('s1', 'කොහොමද')).toBe(false);
     expect(sessions.isDuplicateTranscript('s1', 'කොහොමද')).toBe(true);
     expect(sessions.isDuplicateTranscript('s1', 'හොඳින් ඉන්නවා')).toBe(false);
+  });
+
+  it('detects Singlish and converts to Sinhala + Batticaloa Tamil', () => {
+    expect(isSinglishInput('kohomada')).toBe(true);
+    expect(isSinglishInput('කොහොමද')).toBe(false);
+
+    const greeting = interpretSinglishOrSinhala('kohomada?');
+    expect(greeting.detectedScript).toBe('singlish');
+    expect(greeting.sinhalaText).toContain('කොහොමද');
+    expect(greeting.batticaloaTamilText).toContain('எப்படி');
+
+    const novel = interpretSinglishOrSinhala('mama kolamba yanna');
+    expect(novel.detectedScript).toBe('singlish');
+    expect(novel.sinhalaText).toContain('මම');
+    expect(novel.batticaloaTamilText).toContain('கொழும்பு');
   });
 
   it('handles REST health & WebSocket audio.segment lifecycle in mock mode', async () => {

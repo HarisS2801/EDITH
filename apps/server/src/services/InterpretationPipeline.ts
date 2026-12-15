@@ -1,4 +1,9 @@
-import type { EdithSettings, LatencyMetrics } from '@edith/shared';
+import {
+  interpretSinglishOrSinhala,
+  isSinglishInput,
+  type EdithSettings,
+  type LatencyMetrics,
+} from '@edith/shared';
 import { logger } from '../utils/logger.js';
 import {
   BatticaloaDialectAdapterService,
@@ -157,16 +162,41 @@ export class InterpretationPipeline {
     };
   }
 
-  async processTextOnly(sinhalaText: string, voiceId: string, speechSpeed: number, synthesizeAudio = true) {
-    const trResult = await this.translation.translateSinhalaToTamil(sinhalaText);
-    const diaResult = await this.dialect.adapt(sinhalaText, trResult.translatedText);
+  async processTextOnly(inputText: string, voiceId: string, speechSpeed: number, synthesizeAudio = true) {
+    let sinhalaText = inputText.trim();
+    let literalTamilText = '';
+    let batticaloaTamilText = '';
+    let usedMock = false;
+
+    if (isSinglishInput(sinhalaText)) {
+      if (this.dialect.isLiveConfigured() && this.translation.isLiveConfigured()) {
+        sinhalaText = await this.dialect.normalizeSinglishIfNeeded(sinhalaText);
+        const trResult = await this.translation.translateSinhalaToTamil(sinhalaText);
+        const diaResult = await this.dialect.adapt(sinhalaText, trResult.translatedText);
+        literalTamilText = trResult.translatedText;
+        batticaloaTamilText = diaResult.adaptedTamil;
+        usedMock = trResult.isMock || diaResult.isMock;
+      } else {
+        const parsed = interpretSinglishOrSinhala(sinhalaText);
+        sinhalaText = parsed.sinhalaText;
+        literalTamilText = parsed.literalTamilText;
+        batticaloaTamilText = parsed.batticaloaTamilText;
+        usedMock = true;
+      }
+    } else {
+      const trResult = await this.translation.translateSinhalaToTamil(sinhalaText);
+      const diaResult = await this.dialect.adapt(sinhalaText, trResult.translatedText);
+      literalTamilText = trResult.translatedText;
+      batticaloaTamilText = diaResult.adaptedTamil;
+      usedMock = trResult.isMock || diaResult.isMock;
+    }
 
     let audioBase64: string | undefined;
     let audioMimeType: string | undefined;
     let ttsMock = false;
 
     if (synthesizeAudio) {
-      const ttsResult = await this.tts.synthesizeTamil(diaResult.adaptedTamil, voiceId, speechSpeed);
+      const ttsResult = await this.tts.synthesizeTamil(batticaloaTamilText, voiceId, speechSpeed);
       audioBase64 = ttsResult.audioBase64 || undefined;
       audioMimeType = ttsResult.audioMimeType;
       ttsMock = ttsResult.isMock;
@@ -174,11 +204,12 @@ export class InterpretationPipeline {
 
     return {
       sinhalaText,
-      literalTamilText: trResult.translatedText,
-      batticaloaTamilText: diaResult.adaptedTamil,
+      literalTamilText,
+      batticaloaTamilText,
       audioBase64,
       audioMimeType,
-      isMock: trResult.isMock || diaResult.isMock || ttsMock,
+      voiceId,
+      isMock: usedMock || ttsMock,
     };
   }
 }

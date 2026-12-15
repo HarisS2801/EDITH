@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_EDITH_SETTINGS,
+  interpretSinglishOrSinhala,
   type ConnectionStatus,
   type DialectExampleSentence,
   type DialectGlossaryEntry,
@@ -12,6 +13,7 @@ import {
   type SimulationScenario,
   type TranslationSegment,
   type UserCorrectionRecord,
+  type VoiceGender,
   type VoiceOption,
 } from '../types';
 import { AudioCaptureService } from '../services/audioCapture';
@@ -70,6 +72,7 @@ interface EdithContextValue {
   stopListening: () => void;
   clearConversation: () => void;
   replaySegment: (segment: TranslationSegment) => Promise<void>;
+  previewVoice: (voiceId?: string) => Promise<void>;
   runSimulationScenario: (scenario: SimulationScenario) => Promise<void>;
   runQuickTextInterpret: (sinhalaText: string) => Promise<void>;
   saveCorrection: (payload: {
@@ -138,6 +141,14 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const sequenceRef = useRef<number>(1);
   const settingsRef = useRef<EdithSettings>(settings);
   settingsRef.current = settings;
+  const voicesRef = useRef<VoiceOption[]>(voices);
+  voicesRef.current = voices;
+  const mockModeRef = useRef<boolean>(mockMode);
+  mockModeRef.current = mockMode;
+
+  const getVoiceGender = useCallback((voiceId: string): VoiceGender | undefined => {
+    return voicesRef.current.find((v) => v.id === voiceId)?.gender;
+  }, []);
 
   const wsRef = useRef<EdithWsClient | null>(null);
   const captureRef = useRef<AudioCaptureService | null>(null);
@@ -308,6 +319,7 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ...s,
               audioBase64: event.audioBase64,
               audioMimeType: event.audioMimeType,
+              voiceId: event.voiceId || currentSettings.voiceId,
               latencyMs: event.latencyMs,
               status: currentSettings.autoPlay ? 'ready' : 'completed',
               isMock: event.isMock,
@@ -316,12 +328,15 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         );
 
         if (currentSettings.autoPlay) {
+          const activeVoiceId = event.voiceId || currentSettings.voiceId;
           playbackRef.current?.enqueue({
             segmentId: event.segmentId,
             sequenceNumber: event.sequenceNumber,
             audioBase64: event.audioBase64 || undefined,
             audioMimeType: event.audioMimeType,
             fallbackText: batticaloaText || undefined,
+            voiceId: activeVoiceId,
+            voiceGender: getVoiceGender(activeVoiceId),
             speechSpeed: currentSettings.speechSpeed,
             volume: currentSettings.volume,
           });
@@ -512,16 +527,81 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const replaySegment = useCallback(async (segment: TranslationSegment) => {
+    const activeVoiceId = settingsRef.current.voiceId;
+    const text = segment.userCorrectedText || segment.batticaloaTamilText;
+    const voiceChanged = Boolean(segment.voiceId && segment.voiceId !== activeVoiceId);
+
+    let audioBase64 = voiceChanged ? undefined : segment.audioBase64;
+    let audioMimeType = voiceChanged ? undefined : segment.audioMimeType;
+
+    if (voiceChanged && !mockModeRef.current && text) {
+      try {
+        const res = await testTextPipeline({
+          sinhalaText: segment.sinhalaText,
+          voiceId: activeVoiceId,
+          speechSpeed: settingsRef.current.speechSpeed,
+          synthesizeAudio: true,
+        });
+        if (res.audioBase64) {
+          audioBase64 = res.audioBase64;
+          audioMimeType = res.audioMimeType;
+        }
+      } catch {
+        // Fall back cleanly to browser speech synthesis with new voiceId
+      }
+    }
+
     await playbackRef.current?.playSingleNow({
       segmentId: segment.id,
       sequenceNumber: segment.sequenceNumber,
-      audioBase64: segment.audioBase64,
-      audioMimeType: segment.audioMimeType,
-      fallbackText: segment.userCorrectedText || segment.batticaloaTamilText,
+      audioBase64,
+      audioMimeType,
+      fallbackText: text,
+      voiceId: activeVoiceId,
+      voiceGender: getVoiceGender(activeVoiceId),
       speechSpeed: settingsRef.current.speechSpeed,
       volume: settingsRef.current.volume,
     });
-  }, []);
+  }, [getVoiceGender]);
+
+  const previewVoice = useCallback(async (overrideVoiceId?: string) => {
+    const activeVoiceId = overrideVoiceId || settingsRef.current.voiceId;
+    const sampleTamil = 'வணக்கம், இது மட்டக்களப்பு தமிழ் குரல் சோதனை.';
+    let audioBase64: string | undefined;
+    let audioMimeType: string | undefined;
+
+    const isStaticGhPages =
+      typeof window !== 'undefined' &&
+      window.location.hostname.endsWith('.github.io') &&
+      !(import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+
+    if (!isStaticGhPages && !mockModeRef.current) {
+      try {
+        const res = await testTextPipeline({
+          sinhalaText: 'ආයුබෝවන්, මේ කටහඬ පරීක්ෂාවයි.',
+          voiceId: activeVoiceId,
+          speechSpeed: settingsRef.current.speechSpeed,
+          synthesizeAudio: true,
+        });
+        audioBase64 = res.audioBase64;
+        audioMimeType = res.audioMimeType;
+      } catch {
+        // Fallback to browser voice synthesis
+      }
+    }
+
+    await playbackRef.current?.playSingleNow({
+      segmentId: `preview-${Date.now()}`,
+      sequenceNumber: 0,
+      audioBase64,
+      audioMimeType,
+      fallbackText: sampleTamil,
+      voiceId: activeVoiceId,
+      voiceGender: getVoiceGender(activeVoiceId),
+      speechSpeed: settingsRef.current.speechSpeed,
+      volume: settingsRef.current.volume,
+    });
+  }, [getVoiceGender]);
 
   const runSimulationScenario = useCallback(async (scenario: SimulationScenario) => {
     const seq = sequenceRef.current;
@@ -554,15 +634,18 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSegments((prev) => [newSegment, ...prev]);
 
     if (settingsRef.current.autoPlay) {
+      const activeVoiceId = settingsRef.current.voiceId;
       playbackRef.current?.enqueue({
         segmentId,
         sequenceNumber: seq,
         fallbackText: scenario.batticaloaTamilText,
+        voiceId: activeVoiceId,
+        voiceGender: getVoiceGender(activeVoiceId),
         speechSpeed: settingsRef.current.speechSpeed,
         volume: settingsRef.current.volume,
       });
     }
-  }, []);
+  }, [getVoiceGender]);
 
   const runQuickTextInterpret = useCallback(async (sinhalaText: string) => {
     const trimmed = sinhalaText.trim();
@@ -570,6 +653,7 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const seq = sequenceRef.current;
     sequenceRef.current += 1;
     const segmentId = `text-${Date.now()}-${seq}`;
+    const activeVoiceId = settingsRef.current.voiceId;
 
     const pending: TranslationSegment = {
       id: segmentId,
@@ -584,49 +668,89 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     setSegments((prev) => [pending, ...prev]);
 
+    const isStaticGhPages =
+      typeof window !== 'undefined' &&
+      window.location.hostname.endsWith('.github.io') &&
+      !(import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+
+    let resolvedSinhala = trimmed;
+    let literalTamil = '';
+    let batticaloaTamil = '';
+    let audioBase64: string | undefined;
+    let audioMimeType: string | undefined;
+    let isMock = true;
+
     try {
-      const result = await testTextPipeline({
-        sinhalaText: trimmed,
-        voiceId: settingsRef.current.voiceId,
-        speechSpeed: settingsRef.current.speechSpeed,
-        synthesizeAudio: true,
-      });
-
-      setSegments((prev) =>
-        prev.map((s) =>
-          s.id === segmentId
-            ? {
-                ...s,
-                literalTamilText: result.literalTamilText,
-                batticaloaTamilText: result.batticaloaTamilText,
-                audioBase64: result.audioBase64,
-                audioMimeType: result.audioMimeType,
-                status: settingsRef.current.autoPlay ? 'ready' : 'completed',
-                isMock: result.isMock,
-              }
-            : s
-        )
-      );
-
-      if (settingsRef.current.autoPlay) {
-        playbackRef.current?.enqueue({
-          segmentId,
-          sequenceNumber: seq,
-          audioBase64: result.audioBase64,
-          audioMimeType: result.audioMimeType,
-          fallbackText: result.batticaloaTamilText,
+      if (isStaticGhPages) {
+        const localResult = interpretSinglishOrSinhala(trimmed);
+        resolvedSinhala =
+          localResult.detectedScript === 'singlish' && localResult.sinhalaText !== trimmed
+            ? `${localResult.sinhalaText} (${trimmed})`
+            : localResult.sinhalaText;
+        literalTamil = localResult.literalTamilText;
+        batticaloaTamil = localResult.batticaloaTamilText;
+        isMock = true;
+      } else {
+        const result = await testTextPipeline({
+          sinhalaText: trimmed,
+          voiceId: activeVoiceId,
           speechSpeed: settingsRef.current.speechSpeed,
-          volume: settingsRef.current.volume,
+          synthesizeAudio: true,
         });
+        resolvedSinhala =
+          result.sinhalaText !== trimmed
+            ? `${result.sinhalaText} (${trimmed})`
+            : result.sinhalaText;
+        literalTamil = result.literalTamilText;
+        batticaloaTamil = result.batticaloaTamilText;
+        audioBase64 = result.audioBase64;
+        audioMimeType = result.audioMimeType;
+        isMock = result.isMock;
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Interpretation failed';
-      setErrorBanner(msg);
-      setSegments((prev) =>
-        prev.map((s) => (s.id === segmentId ? { ...s, status: 'error', errorMessage: msg } : s))
-      );
+    } catch {
+      // Fallback cleanly to local Singlish/Sinhala engine if backend API is unreachable
+      const localResult = interpretSinglishOrSinhala(trimmed);
+      resolvedSinhala =
+        localResult.detectedScript === 'singlish' && localResult.sinhalaText !== trimmed
+          ? `${localResult.sinhalaText} (${trimmed})`
+          : localResult.sinhalaText;
+      literalTamil = localResult.literalTamilText;
+      batticaloaTamil = localResult.batticaloaTamilText;
+      isMock = true;
     }
-  }, []);
+
+    setSegments((prev) =>
+      prev.map((s) =>
+        s.id === segmentId
+          ? {
+              ...s,
+              sinhalaText: resolvedSinhala,
+              literalTamilText: literalTamil,
+              batticaloaTamilText: batticaloaTamil,
+              audioBase64,
+              audioMimeType,
+              voiceId: activeVoiceId,
+              status: settingsRef.current.autoPlay ? 'ready' : 'completed',
+              isMock,
+            }
+          : s
+      )
+    );
+
+    if (settingsRef.current.autoPlay && batticaloaTamil) {
+      playbackRef.current?.enqueue({
+        segmentId,
+        sequenceNumber: seq,
+        audioBase64,
+        audioMimeType,
+        fallbackText: batticaloaTamil,
+        voiceId: activeVoiceId,
+        voiceGender: getVoiceGender(activeVoiceId),
+        speechSpeed: settingsRef.current.speechSpeed,
+        volume: settingsRef.current.volume,
+      });
+    }
+  }, [getVoiceGender]);
 
   const saveCorrection = useCallback(
     async (payload: {
@@ -725,6 +849,7 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         stopListening,
         clearConversation,
         replaySegment,
+        previewVoice,
         runSimulationScenario,
         runQuickTextInterpret,
         saveCorrection,

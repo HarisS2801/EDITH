@@ -1,4 +1,4 @@
-import type { VoiceOption } from '@edith/shared';
+import { interpretSinglishOrSinhala, type VoiceOption } from '@edith/shared';
 import type {
   DialectAdaptationInput,
   DialectAdaptationResult,
@@ -71,9 +71,12 @@ export class MockTranslationProvider implements ITranslationProvider {
 
   async translate(input: TranslationInput): Promise<TranslationResult> {
     const match = MOCK_PHRASEBOOK.find((p) => p.sinhala === input.text.trim());
+    if (match) {
+      return { translatedText: match.literalTamil, isMock: true };
+    }
+    const interpreted = interpretSinglishOrSinhala(input.text);
     return {
-      translatedText:
-        match?.literalTamil ?? `[DEMO TRANSLATION] ${input.text.trim()}`,
+      translatedText: interpreted.literalTamilText,
       isMock: true,
     };
   }
@@ -90,8 +93,19 @@ export class MockDialectProvider implements IDialectAdapterProvider {
     const match = MOCK_PHRASEBOOK.find(
       (p) => p.sinhala === input.originalSinhala.trim() || p.literalTamil === input.literalTamil.trim()
     );
+    if (match) {
+      return {
+        adaptedTamil: match.batticaloaTamil,
+        isMock: true,
+        model: 'mock-dialect-adapter',
+      };
+    }
+    const interpreted = interpretSinglishOrSinhala(input.originalSinhala);
     return {
-      adaptedTamil: match?.batticaloaTamil ?? input.literalTamil,
+      adaptedTamil:
+        interpreted.detectedScript === 'singlish'
+          ? interpreted.batticaloaTamilText
+          : input.literalTamil,
       isMock: true,
       model: 'mock-dialect-adapter',
     };

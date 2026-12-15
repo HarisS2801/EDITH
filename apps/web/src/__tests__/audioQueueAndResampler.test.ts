@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { interpretSinglishOrSinhala } from '@edith/shared';
 import { AudioPlaybackQueue } from '../services/audioPlaybackQueue';
 import { downsampleFloat32, floatTo16BitPcm } from '../services/audioCapture';
 
@@ -40,5 +41,11 @@ describe('Web Audio Capture & Ordered Playback Queue', () => {
 
     await new Promise((r) => setTimeout(r, 450));
     expect(playedOrder).toEqual([1, 2]);
+  });
+
+  it('translates Singlish bus & price queries into Batticaloa Tamil', () => {
+    const res = interpretSinglishOrSinhala('bus eka koheda');
+    expect(res.detectedScript).toBe('singlish');
+    expect(res.batticaloaTamilText).toContain('பஸ்');
   });
 });

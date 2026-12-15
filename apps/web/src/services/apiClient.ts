@@ -89,6 +89,7 @@ export async function testTextPipeline(payload: {
   batticaloaTamilText: string;
   audioBase64?: string;
   audioMimeType?: string;
+  voiceId?: string;
   isMock: boolean;
 }> {
   const res = await fetch(`${API_BASE}/api/translate/test`, {

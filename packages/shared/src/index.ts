@@ -1,3 +1,5 @@
+export * from './singlish.js';
+
 export type ListeningState = 'idle' | 'listening' | 'paused' | 'error';
 
 export type ConnectionStatus =
@@ -84,6 +86,7 @@ export interface TranslationSegment {
   status: TranslationStatus;
   audioBase64?: string;
   audioMimeType?: string;
+  voiceId?: string;
   latencyMs?: LatencyMetrics;
   isMock?: boolean;
   userCorrectedText?: string;

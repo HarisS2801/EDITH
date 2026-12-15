@@ -106,4 +106,21 @@ Batticaloa Town Tamil:`;
       throw classifyExternalError(err, 'DIALECT_ERROR');
     }
   }
+
+  async convertSinglishToSinhala(singlishText: string): Promise<string> {
+    const client = this.getClient();
+    try {
+      const response = await client.models.generateContent({
+        model: env.GEMINI_MODEL,
+        contents: `Convert this Romanized Sinhala (Singlish) sentence into natural Sinhala script (සිංහල) preserving names, numbers, and English loanwords appropriately. Output ONLY the Sinhala sentence, nothing else.\n\nSinglish: ${singlishText}`,
+        config: {
+          temperature: 0.1,
+          maxOutputTokens: 160,
+        },
+      });
+      return (response.text ?? singlishText).trim() || singlishText;
+    } catch (err) {
+      throw classifyExternalError(err, 'TRANSLATION_ERROR');
+    }
+  }
 }

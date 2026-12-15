@@ -123,6 +123,13 @@ export class BatticaloaDialectAdapterService {
       examples,
     });
   }
+
+  async normalizeSinglishIfNeeded(text: string): Promise<string> {
+    if (this.liveProvider.isConfigured()) {
+      return this.liveProvider.convertSinglishToSinhala(text);
+    }
+    return text;
+  }
 }
 
 export class TextToSpeechService {

@@ -1,9 +1,13 @@
+import type { VoiceGender } from '../types';
+
 export interface QueuedAudioItem {
   segmentId: string;
   sequenceNumber: number;
   audioBase64?: string;
   audioMimeType?: string;
   fallbackText?: string;
+  voiceId?: string;
+  voiceGender?: VoiceGender;
   speechSpeed: number;
   volume: number;
 }
@@ -12,6 +16,60 @@ export interface AudioPlaybackCallbacks {
   onPlaybackStart: (segmentId: string, sequenceNumber: number) => void;
   onPlaybackEnd: (segmentId: string, sequenceNumber: number) => void;
   onQueueChange: (pendingCount: number, isPlaying: boolean) => void;
+}
+
+const VOICE_PROFILES: Record<string, { pitch: number; rateOffset: number; gender: VoiceGender }> = {
+  'ta-IN-Wavenet-C': { pitch: 1.12, rateOffset: 0.0, gender: 'FEMALE' },
+  'ta-IN-Wavenet-B': { pitch: 0.84, rateOffset: -0.03, gender: 'MALE' },
+  'ta-IN-Wavenet-D': { pitch: 0.78, rateOffset: -0.05, gender: 'MALE' },
+  'ta-IN-Chirp3-HD-Achernar': { pitch: 1.18, rateOffset: 0.02, gender: 'FEMALE' },
+  'ta-IN-Chirp3-HD-Achird': { pitch: 0.88, rateOffset: 0.0, gender: 'MALE' },
+  'ta-IN-Standard-C': { pitch: 1.06, rateOffset: 0.0, gender: 'FEMALE' },
+  'ta-IN-Standard-B': { pitch: 0.81, rateOffset: -0.02, gender: 'MALE' },
+};
+
+function getVoiceProfile(voiceId?: string, voiceGender?: VoiceGender): {
+  pitch: number;
+  rateOffset: number;
+  gender: VoiceGender;
+} {
+  if (voiceId && VOICE_PROFILES[voiceId]) {
+    return VOICE_PROFILES[voiceId];
+  }
+  const inferredGender: VoiceGender =
+    voiceGender ??
+    (voiceId && /(male|achird|algenib|algieba|puck|-b$|-d$)/i.test(voiceId) ? 'MALE' : 'FEMALE');
+
+  return inferredGender === 'MALE'
+    ? { pitch: 0.84, rateOffset: -0.02, gender: 'MALE' }
+    : { pitch: 1.12, rateOffset: 0.0, gender: 'FEMALE' };
+}
+
+function selectBrowserTamilVoice(
+  voices: SpeechSynthesisVoice[],
+  voiceId?: string,
+  gender?: VoiceGender
+): SpeechSynthesisVoice | undefined {
+  if (voices.length === 0) return undefined;
+
+  if (voiceId) {
+    const exact = voices.find((v) => v.voiceURI === voiceId || v.name === voiceId);
+    if (exact) return exact;
+  }
+
+  const tamilVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('ta'));
+  if (tamilVoices.length === 0) return undefined;
+  if (tamilVoices.length === 1) return tamilVoices[0];
+
+  const isMale = gender === 'MALE';
+  const genderMatcher = isMale
+    ? /\b(male|man|valluvar|ravi|kumar|surya|kaviyan|achird)\b/i
+    : /\b(female|woman|pallavi|kalpana|heera|ananya|achernar|vani)\b/i;
+
+  const matched = tamilVoices.find((v) => genderMatcher.test(v.name));
+  if (matched) return matched;
+
+  return isMale ? tamilVoices[tamilVoices.length - 1] : tamilVoices[0];
 }
 
 /**
@@ -58,7 +116,6 @@ export class AudioPlaybackQueue {
 
   enqueue(item: QueuedAudioItem): void {
     if (item.sequenceNumber < this.nextSequenceToPlay) {
-      // Late duplicate or already-passed sequence: ignore for auto-queue
       return;
     }
     this.buffer.set(item.sequenceNumber, item);
@@ -66,18 +123,13 @@ export class AudioPlaybackQueue {
     this.pump();
   }
 
-  /**
-   * Explicit manual replay of a completed card; plays immediately if idle,
-   * or stops current replay-only audio cleanly without corrupting sequence tracking.
-   */
-  async playSingleNow(item: Omit<QueuedAudioItem, 'sequenceNumber'> & { sequenceNumber: number }): Promise<void> {
+  async playSingleNow(
+    item: Omit<QueuedAudioItem, 'sequenceNumber'> & { sequenceNumber: number }
+  ): Promise<void> {
     this.stopCurrent();
     await this.playItem(item);
   }
 
-  /**
-   * Marks a failed/skipped sequence number so later segments aren't blocked indefinitely.
-   */
   skipSequence(sequenceNumber: number): void {
     this.buffer.delete(sequenceNumber);
     if (sequenceNumber === this.nextSequenceToPlay) {
@@ -121,8 +173,6 @@ export class AudioPlaybackQueue {
       return;
     }
 
-    // If a future segment is waiting while an earlier sequence hasn't arrived yet,
-    // set a bounded gap timeout (8s) so one dropped segment never stalls the session.
     if (this.buffer.size > 0 && this.waitTimeoutId === null) {
       const lowestQueued = Math.min(...this.buffer.keys());
       if (lowestQueued > this.nextSequenceToPlay) {
@@ -161,7 +211,13 @@ export class AudioPlaybackQueue {
           item.volume
         );
       } else if (item.fallbackText && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        await this.playBrowserSpeechFallback(item.fallbackText, item.speechSpeed, item.volume);
+        await this.playBrowserSpeechFallback(
+          item.fallbackText,
+          item.speechSpeed,
+          item.volume,
+          item.voiceId,
+          item.voiceGender
+        );
       }
     } finally {
       this.isPlaying = false;
@@ -197,27 +253,61 @@ export class AudioPlaybackQueue {
     });
   }
 
-  private playBrowserSpeechFallback(text: string, speed: number, volume: number): Promise<void> {
+  private async waitForVoices(synth: SpeechSynthesis): Promise<SpeechSynthesisVoice[]> {
+    const initial = synth.getVoices();
+    if (initial.length > 0) return initial;
+
+    return new Promise((resolve) => {
+      const timer = globalThis.setTimeout(() => {
+        synth.removeEventListener?.('voiceschanged', onChanged);
+        resolve(synth.getVoices());
+      }, 300);
+
+      const onChanged = () => {
+        globalThis.clearTimeout(timer);
+        synth.removeEventListener?.('voiceschanged', onChanged);
+        resolve(synth.getVoices());
+      };
+
+      synth.addEventListener?.('voiceschanged', onChanged);
+    });
+  }
+
+  private async playBrowserSpeechFallback(
+    text: string,
+    speed: number,
+    volume: number,
+    voiceId?: string,
+    voiceGender?: VoiceGender
+  ): Promise<void> {
+    const synth = window.speechSynthesis;
+    const voices = await this.waitForVoices(synth);
+    const profile = getVoiceProfile(voiceId, voiceGender);
+    const selectedVoice = selectBrowserTamilVoice(voices, voiceId, profile.gender);
+
     return new Promise((resolve) => {
       try {
-        const synth = window.speechSynthesis;
+        synth.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
-        const voices = synth.getVoices();
-        const tamilVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ta'));
-        if (tamilVoice) {
-          utterance.voice = tamilVoice;
+        if (selectedVoice) {
+          utterance.voice = selectedVoice;
         }
-        utterance.lang = 'ta-IN';
-        utterance.rate = Math.max(0.7, Math.min(1.5, speed));
+        utterance.lang = selectedVoice?.lang || 'ta-IN';
+        utterance.rate = Math.max(0.65, Math.min(1.6, speed + profile.rateOffset));
+        // Differentiate Male vs Female / voice presets audibly even on single-voice devices
+        utterance.pitch =
+          selectedVoice && voiceId && (selectedVoice.voiceURI === voiceId || selectedVoice.name === voiceId)
+            ? 1.0
+            : profile.pitch;
         utterance.volume = Math.max(0, Math.min(1, volume));
 
-        const timer = window.setTimeout(resolve, 7000);
+        const timer = globalThis.setTimeout(resolve, 9000);
         utterance.onend = () => {
-          window.clearTimeout(timer);
+          globalThis.clearTimeout(timer);
           resolve();
         };
         utterance.onerror = () => {
-          window.clearTimeout(timer);
+          globalThis.clearTimeout(timer);
           resolve();
         };
         synth.speak(utterance);

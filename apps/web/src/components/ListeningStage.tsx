@@ -272,7 +272,7 @@ export const ListeningStage: React.FC = () => {
             type="text"
             value={testInput}
             onChange={(e) => setTestInput(e.target.value)}
-            placeholder="Type Sinhala to test pipeline…"
+            placeholder="Type Sinhala or Singlish (e.g. kohomada, bus eka koheda)…"
             className="font-sinhala w-full rounded-lg border border-white/[0.08] bg-[#0B0D10] px-3 py-1.5 text-xs text-[#F4F2ED] placeholder-[#676C77] focus:border-[#D9A45B]/60 focus:outline-none"
           />
           <button

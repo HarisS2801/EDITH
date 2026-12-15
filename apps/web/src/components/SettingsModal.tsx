@@ -1,6 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Info, X } from 'lucide-react';
+import { Info, Volume2, X } from 'lucide-react';
 import { useEdith } from '../stores/useEdithStore';
 
 interface SettingsModalProps {
@@ -9,7 +9,7 @@ interface SettingsModalProps {
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
-  const { settings, updateSettings, voices, providerHealth } = useEdith();
+  const { settings, updateSettings, voices, providerHealth, previewVoice } = useEdith();
 
   return (
     <AnimatePresence>
@@ -77,18 +77,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   <label htmlFor="voice-select" className="block text-xs text-[#C7CAD1]">
                     Voice Selection
                   </label>
-                  <select
-                    id="voice-select"
-                    value={settings.voiceId}
-                    onChange={(e) => updateSettings({ voiceId: e.target.value })}
-                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#0B0D10] px-3 py-2.5 text-xs text-[#F4F2ED] focus:border-[#D9A45B] focus:outline-none"
-                  >
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label} ({v.gender})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <select
+                      id="voice-select"
+                      value={settings.voiceId}
+                      onChange={(e) => {
+                        const nextVoice = e.target.value;
+                        updateSettings({ voiceId: nextVoice });
+                      }}
+                      className="w-full rounded-xl border border-white/10 bg-[#0B0D10] px-3 py-2.5 text-xs text-[#F4F2ED] focus:border-[#D9A45B] focus:outline-none"
+                    >
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} ({v.gender})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void previewVoice(settings.voiceId)}
+                      className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[#D9A45B]/35 bg-[#D9A45B]/10 px-3 py-2.5 text-xs font-medium text-[#D9A45B] transition hover:bg-[#D9A45B]/20"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      Preview
+                    </button>
+                  </div>
                   <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-[#8D93A0]">
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D9A45B]" />
                     <span>
