@@ -25,7 +25,7 @@ import { ProviderError } from '../utils/errors.js';
 
 export class VoiceActivityDetectionService {
   evaluateSegment(pcmBuffer: Buffer, sampleRate: number, sensitivity: EdithSettings['vadSensitivity']): PcmAnalysis {
-    const threshold = sensitivity === 'high' ? 0.005 : sensitivity === 'low' ? 0.015 : 0.008;
+    const threshold = sensitivity === 'high' ? 0.0025 : sensitivity === 'low' ? 0.009 : 0.004;
     return analyzeLinear16Pcm(pcmBuffer, sampleRate, threshold);
   }
 }

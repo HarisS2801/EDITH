@@ -18,6 +18,7 @@ import {
 } from '../types';
 import { AudioCaptureService } from '../services/audioCapture';
 import { AudioPlaybackQueue } from '../services/audioPlaybackQueue';
+import { BrowserSpeechRecognitionService } from '../services/browserSpeechRecognition';
 import {
   addGlossaryEntry,
   fetchCorrections,
@@ -152,7 +153,11 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const wsRef = useRef<EdithWsClient | null>(null);
   const captureRef = useRef<AudioCaptureService | null>(null);
+  const browserSpeechRef = useRef<BrowserSpeechRecognitionService | null>(null);
   const playbackRef = useRef<AudioPlaybackQueue | null>(null);
+  const listeningStateRef = useRef<ListeningState>(listeningState);
+  listeningStateRef.current = listeningState;
+  const runQuickTextRef = useRef<(text: string) => Promise<void>>(async () => {});
 
   // Initialize Playback Queue once
   if (!playbackRef.current) {
@@ -162,6 +167,10 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSegments((prev) =>
           prev.map((s) => (s.id === segmentId ? { ...s, status: 'playing' } : s))
         );
+        // Prevent mobile audio-focus conflict & speaker echo while speaking Tamil
+        if (browserSpeechRef.current && listeningStateRef.current === 'listening') {
+          browserSpeechRef.current.pause();
+        }
       },
       onPlaybackEnd: (segmentId, sequenceNumber) => {
         setPlayingSegmentId((curr) => (curr === segmentId ? null : curr));
@@ -176,6 +185,13 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           sequenceNumber,
           segmentId,
         });
+        if (browserSpeechRef.current && listeningStateRef.current === 'listening') {
+          globalThis.setTimeout(() => {
+            if (browserSpeechRef.current && listeningStateRef.current === 'listening') {
+              browserSpeechRef.current.resume();
+            }
+          }, 250);
+        }
       },
       onQueueChange: (count) => {
         setQueuedAudioCount(count);
@@ -388,6 +404,7 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       client.disconnect();
       captureRef.current?.stop();
+      browserSpeechRef.current?.stop();
       playbackRef.current?.stopCurrent();
     };
   }, [handleServerEvent]);
@@ -447,15 +464,60 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     sequenceRef.current = 1;
     playbackRef.current?.reset(1);
 
+    const backendConnected = Boolean(wsRef.current?.isOpen());
+
+    // When no backend WebSocket is connected (e.g. GitHub Pages or offline Demo Mode),
+    // use browser-native Web Speech API (si-LK) to catch live Sinhala speech directly.
+    if (!backendConnected && BrowserSpeechRecognitionService.isSupported()) {
+      const browserRec = new BrowserSpeechRecognitionService({
+        onInterimTranscript: (text) => setInterimTranscript(text),
+        onFinalTranscript: (text) => {
+          void runQuickTextRef.current(text);
+        },
+        onSpeechActivity: (active, energy) => {
+          setIsSpeechActive(active);
+          setSimulatedEnergy(energy);
+        },
+        onError: (msg, fatal) => {
+          if (fatal) {
+            setMicPermissionError(msg);
+            setListeningState('error');
+          } else {
+            setErrorBanner(msg);
+          }
+        },
+      });
+
+      try {
+        browserRec.start();
+        browserSpeechRef.current = browserRec;
+        void refreshAudioOutputs();
+        setElapsedSeconds(0);
+        setListeningState('listening');
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to start browser speech recognition.';
+        setMicPermissionError(message);
+        setListeningState('idle');
+      }
+      return;
+    }
+
     const capture = new AudioCaptureService(settingsRef.current, {
       onSpeechActivity: (active, rms) => {
         setIsSpeechActive(active);
-        setSimulatedEnergy(Math.min(1, rms * 14));
+        setSimulatedEnergy(Math.min(1, rms * 18));
       },
       onSpeechSegment: (payload) => {
+        if (!wsRef.current?.isOpen()) {
+          setErrorBanner(
+            'Live server is disconnected and this browser does not support built-in Sinhala speech recognition. Open in Chrome/Edge/Safari or start the EDITH server.'
+          );
+          return;
+        }
         const seq = sequenceRef.current;
         sequenceRef.current += 1;
-        const sent = wsRef.current?.send({
+        wsRef.current.send({
           type: 'audio.segment',
           sessionId: sessionIdRef.current,
           sequenceNumber: seq,
@@ -464,9 +526,6 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           durationMs: payload.durationMs,
           audioBase64: payload.audioBase64,
         });
-        if (!sent) {
-          setErrorBanner('WebSocket disconnected. Reconnecting to interpreter server...');
-        }
       },
       onError: (msg) => {
         setMicPermissionError(msg);
@@ -480,12 +539,18 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAnalyserNode(capture.getAnalyser());
       void refreshAudioOutputs();
 
-      wsRef.current?.send({
-        type: 'session.start',
-        sessionId: newSessionId,
-        settings: settingsRef.current,
-        privacyAccepted: true,
-      });
+      if (backendConnected) {
+        wsRef.current?.send({
+          type: 'session.start',
+          sessionId: newSessionId,
+          settings: settingsRef.current,
+          privacyAccepted: true,
+        });
+      } else {
+        setErrorBanner(
+          'Browser speech recognition (si-LK) is unavailable on this browser and no EDITH backend is connected. Use Chrome/Edge/Safari for live mic translation, or type Sinhala/Singlish below.'
+        );
+      }
 
       setElapsedSeconds(0);
       setListeningState('listening');
@@ -503,6 +568,7 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const pauseListening = useCallback(() => {
     captureRef.current?.pause();
+    browserSpeechRef.current?.pause();
     wsRef.current?.send({ type: 'session.pause', sessionId: sessionIdRef.current });
     setIsSpeechActive(false);
     setListeningState('paused');
@@ -510,6 +576,7 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const resumeListening = useCallback(() => {
     captureRef.current?.resume();
+    browserSpeechRef.current?.resume();
     wsRef.current?.send({ type: 'session.resume', sessionId: sessionIdRef.current });
     setListeningState('listening');
   }, []);
@@ -517,6 +584,8 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const stopListening = useCallback(() => {
     captureRef.current?.stop();
     captureRef.current = null;
+    browserSpeechRef.current?.stop();
+    browserSpeechRef.current = null;
     setAnalyserNode(null);
     setIsSpeechActive(false);
     setSimulatedEnergy(0);
@@ -783,6 +852,8 @@ export const EdithProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       playbackRef.current?.skipSequence(seq);
     }
   }, [getVoiceGender]);
+
+  runQuickTextRef.current = runQuickTextInterpret;
 
   const saveCorrection = useCallback(
     async (payload: {

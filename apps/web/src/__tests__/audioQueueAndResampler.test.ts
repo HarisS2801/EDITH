@@ -52,5 +52,9 @@ describe('Web Audio Capture & Ordered Playback Queue', () => {
     const invalid = interpretSinglishOrSinhala('zzzz xkq');
     expect(invalid.isMeaningful).toBe(false);
     expect(invalid.batticaloaTamilText).toBe('');
+
+    const inflectedSinhala = interpretSinglishOrSinhala('වතුරක් දෙන්න');
+    expect(inflectedSinhala.isMeaningful).toBe(true);
+    expect(inflectedSinhala.batticaloaTamilText).toContain('தண்ணி');
   });
 });

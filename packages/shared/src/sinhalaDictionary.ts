@@ -934,6 +934,17 @@ export function lookupSinhalaDictionaryWord(rawToken: string): DictionaryLookupM
         return { entry, matchedSinglish: entry.singlish[0], exact: true };
       }
     }
+    // Check common Sinhala inflection suffixes (-ද, -ට, -යි, -ක්, -ගේ, -න්)
+    for (const suffix of ['ද', 'ට', 'යි', 'ක්', 'ගේ', 'න්']) {
+      if (token.length > suffix.length + 1 && token.endsWith(suffix)) {
+        const stem = token.slice(0, -suffix.length);
+        for (const entry of SINHALA_DICTIONARY) {
+          if (entry.sinhala === stem || entry.sinhalaVariants?.includes(stem)) {
+            return { entry, matchedSinglish: entry.singlish[0], exact: true };
+          }
+        }
+      }
+    }
     // Bounded fuzzy match for minor STT Sinhala character slips (length >= 4)
     if (token.length >= 4) {
       let best: SinhalaDictionaryEntry | null = null;

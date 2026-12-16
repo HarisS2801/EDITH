@@ -282,7 +282,7 @@ export function interpretSinglishOrSinhala(rawInput: string): SinglishInterpreta
       }
     }
 
-    if (dictHits > 0 && dictHits === words.length) {
+    if (dictHits > 0) {
       const q = validation.correctedSinhalaText.endsWith('?') ? '?' : '';
       return {
         isMeaningful: true,
@@ -290,7 +290,7 @@ export function interpretSinglishOrSinhala(rawInput: string): SinglishInterpreta
         sinhalaText: validation.correctedSinhalaText,
         literalTamilText: literalParts.join(' ') + q,
         batticaloaTamilText: battiParts.join(' ') + q,
-        matchedConfidence: 0.85,
+        matchedConfidence: Number(Math.max(0.65, dictHits / Math.max(1, words.length)).toFixed(2)),
         dictionaryCorrections: validation.corrections,
       };
     }

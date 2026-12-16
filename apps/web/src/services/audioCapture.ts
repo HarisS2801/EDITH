@@ -132,12 +132,12 @@ export class AudioCaptureService {
   private getRmsThreshold(): number {
     switch (this.settings.vadSensitivity) {
       case 'high':
-        return 0.011;
+        return 0.004;
       case 'low':
-        return 0.028;
+        return 0.015;
       case 'medium':
       default:
-        return 0.018;
+        return 0.007;
     }
   }
 
